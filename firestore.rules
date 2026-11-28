@@ -167,9 +167,7 @@ service cloud.firestore {
     match /notifications/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/notifications/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
-      // shortcut: uid "" role broadcasts are still written by the old front end on
-      // GitHub Pages (nobody reads them); drop `|| uid == ''` once the new code is live.
-      allow create: if signedIn() && (request.resource.data.uid == myUid() || request.resource.data.uid == '' || isReviewer(myRole()));
+      allow create: if signedIn() && (request.resource.data.uid == myUid() || isReviewer(myRole()));
       allow update: if signedIn() && (resource.data.uid == myUid() || isHr(myRole()));
       allow delete: if false;
     }
