@@ -37,12 +37,14 @@ service cloud.firestore {
             && request.resource.data.earned == resource.data.earned
             && request.resource.data.used == resource.data.used));
     }
+    // Only sys_admin changes roles or touches a sys_admin profile.
     function editUsers(role) {
-      return ((role == 'hr_admin' || role == 'sys_admin')
-          && !(request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])))
-        || ((role == 'hr_staff' || role == 'supervisor')
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['name', 'department', 'position', 'phone', 'status', 'supervisorUid', 'dateHired', 'avatarColor', 'updatedAt']));
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      return !keys.hasAny(['email']) && (role == 'sys_admin'
+        || (resource.data.role != 'sys_admin' && (
+          (role == 'hr_admin' && !keys.hasAny(['role']))
+          || ((role == 'hr_staff' || role == 'supervisor')
+            && keys.hasOnly(['name', 'department', 'position', 'phone', 'status', 'supervisorUid', 'dateHired', 'avatarColor', 'updatedAt'])))));
     }
     function owner() { return resource.data.uid == myUid(); }
 
@@ -77,9 +79,11 @@ service cloud.firestore {
         && request.resource.data.email == myEmail()
         && request.resource.data.role != null
         && request.resource.data.role in ['employee', 'supervisor', 'hr_staff', 'hr_admin']
-        && validInvite(request.resource.data.inviteToken, myEmail());
+        && validInvite(request.resource.data.inviteToken, myEmail())
+        // The role comes from HR's invite, never from the invitee.
+        && request.resource.data.role == get(/databases/$(database)/documents/pendingProfiles/$(request.resource.data.inviteToken)).data.role;
       allow update: if signedIn() && editUsers(myRole());
-      allow delete: if signedIn() && isReviewer(myRole());
+      allow delete: if signedIn() && isReviewer(myRole()) && uid != myUid() && resource.data.role != 'sys_admin';
     }
 
     match /leaveTypes/{code} {
@@ -103,12 +107,13 @@ service cloud.firestore {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/leaveApplications/$(appId)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
       allow create: if signedIn() && request.resource.data.uid == myUid()
-        && request.resource.data.status in ['PENDING', 'FOR_SUPERVISOR_REVIEW'];
+        && request.resource.data.status == 'FOR_SUPERVISOR_REVIEW';
+      // Owners may only cancel; nobody reviews their own application.
       allow update: if signedIn()
         && request.resource.data.uid == resource.data.uid
         && validTransition(resource.data.status, request.resource.data.status)
         && (owner() && request.resource.data.status == 'CANCELLED'
-          || reviewerStageOk(myRole(), resource.data.status, request.resource.data.status));
+          || (!owner() && reviewerStageOk(myRole(), resource.data.status, request.resource.data.status)));
       allow delete: if false;
 
       // Review timelines and attachments are private to the applicant and
@@ -117,14 +122,20 @@ service cloud.firestore {
         return signedIn()
           && get(/databases/$(database)/documents/leaveApplications/$(appId)).data.uid == myUid();
       }
+      // getAfter: submit creates the application and these rows in one transaction.
+      function appOwnerAfter() {
+        return signedIn()
+          && getAfter(/databases/$(database)/documents/leaveApplications/$(appId)).data.uid == myUid();
+      }
       match /approvals/{id} {
         allow read: if appOwner() || (signedIn() && isReviewer(myRole()));
-        allow create: if signedIn() && (isReviewer(myRole()) || request.resource.data.approverUid == myUid());
+        allow create: if signedIn() && (isReviewer(myRole())
+          || (request.resource.data.approverUid == myUid() && appOwnerAfter()));
         allow update, delete: if false;
       }
       match /documents/{id} {
         allow read: if appOwner() || (signedIn() && isReviewer(myRole()));
-        allow create: if signedIn();
+        allow create: if signedIn() && (isReviewer(myRole()) || appOwnerAfter());
         allow delete: if signedIn() && isReviewer(myRole());
       }
     }
@@ -134,7 +145,9 @@ service cloud.firestore {
     match /leaveBalances/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/leaveBalances/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
-      allow create: if signedIn() && (isReviewer(myRole())
+      // Reviewers may delete rows (account deletion) but only HR creates them,
+      // so delete-then-recreate cannot rewrite earned credits.
+      allow create: if signedIn() && (isHr(myRole())
         || (request.resource.data.uid == myUid() && request.resource.data.used == 0 && request.resource.data.pending == 0
           && (request.resource.data.earned == 0
             || (request.resource.data.leaveTypeCode == 'vacation' && request.resource.data.earned == 25)
@@ -150,19 +163,20 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // uid-targeted notices plus role broadcasts (uid == "" + forRoles)
-    // written by system actions such as new applications.
+    // uid-targeted notices. Only reviewers notify other people.
     match /notifications/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/notifications/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
-      allow create: if signedIn();
+      // shortcut: uid "" role broadcasts are still written by the old front end on
+      // GitHub Pages (nobody reads them); drop `|| uid == ''` once the new code is live.
+      allow create: if signedIn() && (request.resource.data.uid == myUid() || request.resource.data.uid == '' || isReviewer(myRole()));
       allow update: if signedIn() && (resource.data.uid == myUid() || isHr(myRole()));
       allow delete: if false;
     }
 
     match /auditLogs/{id} {
       allow get, list: if signedIn() && isAdmin();
-      allow create: if signedIn();
+      allow create: if signedIn() && request.resource.data.actorUid == myUid();
       allow update, delete: if false;
     }
 
@@ -190,7 +204,8 @@ service cloud.firestore {
     match /fileBlobs/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/fileBlobs/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
-      allow create: if signedIn() && request.resource.data.uid == myUid();
+      allow create: if signedIn() && request.resource.data.uid == myUid()
+        && request.resource.data.path.matches('leave-documents/' + myUid() + '/.+');
       allow update: if false;
       allow delete: if signedIn() && (resource.data.uid == myUid() || isHr(myRole()));
     }

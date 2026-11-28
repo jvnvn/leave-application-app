@@ -4,7 +4,7 @@
 import { requireEmployee } from "../core/router.js";
 import { esc, qs, qsa, debounce, avatarColor } from "../core/dom.js";
 import { initials, daysLabel } from "../core/format.js";
-import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication, remaining } from "../core/rules.js";
+import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication, remaining, usesBalance } from "../core/rules.js";
 import { todayISO, monthGrid, monthLabel, addMonths, parseISODate } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
 import { LEAVE_DETAIL_FIELDS, HOLIDAY_KIND_LABELS } from "../core/constants.js";
@@ -283,7 +283,7 @@ function renderWizard() {
         const code = t.code || t.id;
         const sel = state.leaveTypeCode === code;
         const rem = remByCode.get(code);
-        const tag = code === "unpaid" || code === "other" ? "No balance" : rem == null ? "Select" : `${rem} left`;
+        const tag = !usesBalance(code) ? "No balance" : rem == null ? "Select" : `${rem} left`;
         return `<button class="tile ${sel ? "sel" : ""}" data-type="${esc(code)}"><span class="ow">${esc(t.name)}</span><span class="rem">${esc(tag)}</span></button>`;
       }).join("")}</div></div>
     ${state.leaveTypeCode ? `<div class="emp-sec"><p class="sec-label">1B. Leave details</p><div class="card" style="padding:16px">

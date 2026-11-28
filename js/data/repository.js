@@ -17,11 +17,9 @@
  *   repo.cancelApplication({ applicationId, actor }) -> { ok }
  *   repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor }) -> { ok }
  *   repo.seedReferenceData() -> { ok }   (idempotent)
- *   Account invites / password recovery (HR-created accounts have NO
- *   password until redeemed; forgot-password notifies HR, HR sends link):
+ *   Account invites (HR-created accounts have NO password until redeemed;
+ *   forgot-password uses Firebase Auth's own reset email):
  *   repo.inviteUser({ userData }) -> { uid, token, linkPath }
- *   repo.requestPasswordReset({ email }) -> { ok }  (silent if unknown)
- *   repo.markInviteSent(token)
  *   repo.consumeInvite({ token, newPassword }) -> { uid }
  *   repo.adminSetPassword({ uid, newPassword, actor }) -> { ok }
  *     (HR/supervisor resets any account's password; Firestore mode queues

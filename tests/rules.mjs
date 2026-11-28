@@ -4,6 +4,7 @@ import {
   NON_WORKING_HOLIDAY_KINDS,
   calcWorkingDays,
   isNonWorkingHoliday,
+  usesBalance,
 } from "../js/core/rules.js";
 import { HOLIDAY_KIND_LABELS } from "../js/core/constants.js";
 
@@ -30,5 +31,10 @@ t("Araw ng Pagbasa stays a working day", () =>
   assert.equal(calcWorkingDays("2026-11-26", "2026-11-27", []), 2));
 t("calcWorkingDays trusts its input list, so callers must filter", () =>
   assert.equal(calcWorkingDays("2026-11-26", "2026-11-27", ["2026-11-27"]), 1));
+t("spl uses its balance even though it has a per-request cap", () => assert.equal(usesBalance("spl"), true));
+t("adoption and rehab need no balance row", () => {
+  assert.equal(usesBalance("adoption"), false);
+  assert.equal(usesBalance("rehab"), false);
+});
 
 console.log(`\n${n} passed`);
