@@ -146,6 +146,13 @@ export function validPassword(pw) {
   return typeof pw === "string" && pw.length >= 8;
 }
 
+/** Leave types that draw from a credit balance. A type's maxDays is a
+ * per-request cap, not a balance, so it must not decide this. */
+export const BALANCE_CODES = ["vacation", "sick", "spl"];
+export function usesBalance(leaveTypeCode) {
+  return BALANCE_CODES.includes(leaveTypeCode);
+}
+
 /** remaining = earned - used - pending */
 export function remaining(earned, used, pending) {
   return (earned || 0) - (used || 0) - (pending || 0);

@@ -186,11 +186,14 @@ async function vReview(id) {
     )
   ).filter(Boolean);
   if (seq !== navSeq) return;
-  const actions = reviewActionsFor(user.role, d.status);
+  const own = d.uid === user.uid;
+  const actions = own ? [] : reviewActionsFor(user.role, d.status);
   const stage = reviewStage(d.status);
-  const waiting = !actions.length && stage
-    ? `<p class="muted">${stage === "supervisor" ? "Waiting for supervisor approval" : "Waiting for HR final approval"}</p>`
-    : "";
+  const waiting = own && stage
+    ? `<p class="muted">You can't review your own application.</p>`
+    : !actions.length && stage
+      ? `<p class="muted">${stage === "supervisor" ? "Waiting for supervisor approval" : "Waiting for HR final approval"}</p>`
+      : "";
   const decisionBtns = actions.map((a) => {
     const label = a === "FOR_FINAL_APPROVAL" ? "Approve — send to HR" : a === "APPROVED" ? (d.status === "FOR_FINAL_APPROVAL" ? "Approve (final)" : "Approve") : "Reject";
     return `<button class="${a === "REJECTED" ? "btn btn-danger" : "btn btn-primary"}" data-act="${a}">${label}</button>`;
@@ -605,7 +608,7 @@ async function vInvites() {
   const seq = navSeq;
   const canEmail = emailConfigured();
   view.innerHTML = `<div class="card panel"><h3>Pending invites & password resets</h3>
-    <p style="color:var(--muted);font-size:14px">Forgot-password requests from employees appear here. ${canEmail ? "Invite emails go out automatically — use Email to send one again." : "Copy the link and send it to them."}</p>
+    <p style="color:var(--muted);font-size:14px">${canEmail ? "Invite emails go out automatically — use Email to send one again." : "Copy the link and send it to them."} Forgotten passwords are reset by email from the sign-in page, or with Edit → New password on the Employees page.</p>
     <div id="inv-out">${skeletonList(2)}</div></div>`;
   const reloadInv = async () => {
     const all = await repo.list("invites", { orderBy: [["createdAt", "desc"]], limit: 100 });
@@ -616,7 +619,6 @@ async function vInvites() {
         <span style="font-size:12px;color:var(--muted)">${esc(i.kind)} · ${esc(i.status)} · expires ${esc((i.expiresAt || "").slice(0, 16))}</span></span>
         <button class="btn btn-ghost btn-sm" data-copy="${esc(i.token)}">Copy link</button>
         ${canEmail && i.kind === "invite" ? `<button class="btn btn-ghost btn-sm" data-email="${esc(i.token)}">Email</button>` : ""}
-        ${i.kind === "reset" && i.status === "requested" ? `<button class="btn btn-primary btn-sm" data-sent="${esc(i.token)}">Mark sent</button>` : ""}
         <button class="icon-btn danger" data-revoke="${esc(i.token)}" aria-label="Revoke">${xIcon()}</button>
       </div>`).join("")
       : `<p style="color:var(--muted)">Nothing pending.</p>`;
@@ -634,11 +636,6 @@ async function vInvites() {
         toast(`Invite emailed to ${row.email || "the employee"}`, "success");
       } catch (e) { toast(e.message || "Email failed", "error"); }
       b.disabled = false;
-    }));
-    qsa("[data-sent]", view).forEach((b) => (b.onclick = async () => {
-      await repo.markInviteSent(b.dataset.sent);
-      toast("Marked as sent", "success");
-      reloadInv();
     }));
     qsa("[data-revoke]", view).forEach((b) => (b.onclick = async () => {
       await repo.remove("invites", b.dataset.revoke);

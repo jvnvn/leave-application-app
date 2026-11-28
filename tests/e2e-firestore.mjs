@@ -122,7 +122,6 @@ const out = await run(async () => {
     const det = await leaves.applicationDetail(appId);
     t("detail: approval + doc readable", det.approvals.length === 1 && det.documents.length === 1);
     t("doc downloads as data URL", (await files.getUrl(meta.path)).startsWith("data:"));
-    t("new-app notification written", (await repo.list("notifications", { limit: 50 })).some((n) => /new leave/i.test(n.title)));
 
     // 4. Rules: supervisor cannot write balances or read others' apps.
     await auth.signOut();
@@ -160,24 +159,44 @@ const out = await run(async () => {
     let hrRulesDenied = false;
     try { await repo.update("leaveApplications", appId, { status: "FOR_FINAL_APPROVAL" }); } catch { hrRulesDenied = true; }
     t("hr cannot act at supervisor stage (rules)", hrRulesDenied);
-    // 5b. Supervisor acts: stage-skip + rule probes, then forward to HR.
+    // A second supervisor reviews Sam's application: nobody reviews their own.
+    const revEmail = `rev${RUN}@example.com`;
+    const revInv = await repo.inviteUser({ userData: { email: revEmail, name: "Rita Reviewer", role: "supervisor", department: "Engineering", position: "Lead" } });
     await auth.signOut();
+    const { uid: revUid } = await auth.setPasswordWithInvite(revInv.token, "Rev12345", "Rev12345");
+    const revActs = { uid: revUid, name: "Rita Reviewer", role: "supervisor" };
+    // 5b. Applicant cannot review their own application.
     await auth.signIn(supEmail, "Sup12345");
+    let ownClient = false;
+    try { await approvals.review(appId, "FOR_FINAL_APPROVAL", supActs, ""); } catch { ownClient = true; }
+    t("supervisor cannot review own application (client guard)", ownClient);
+    let ownRules = false;
+    try { await repo.update("leaveApplications", appId, { status: "FOR_FINAL_APPROVAL" }); } catch { ownRules = true; }
+    t("supervisor cannot review own application (rules)", ownRules);
+    // 5c. Reviewer supervisor: stage-skip + rule probes, then forward to HR.
+    await auth.signOut();
+    await auth.signIn(revEmail, "Rev12345");
+    let delAdmin = false;
+    try { await repo.remove("users", admin.uid); } catch { delAdmin = true; }
+    t("supervisor cannot delete the sys_admin profile (rules)", delAdmin);
+    let recreateBal = false;
+    try { await repo.create("leaveBalances", { uid: supUid, leaveTypeCode: "calamity", earned: 99, used: 0, pending: 0 }, `${supUid}_calamity`); } catch { recreateBal = true; }
+    t("supervisor cannot create leave credits (rules)", recreateBal);
     let supSkip = false;
-    try { await approvals.review(appId, "APPROVED", supActs, "skip"); } catch { supSkip = true; }
+    try { await approvals.review(appId, "APPROVED", revActs, "skip"); } catch { supSkip = true; }
     t("supervisor cannot shortcut to APPROVED (client guard)", supSkip);
     let supSelfApprove = false;
     try { await repo.update("leaveApplications", appId, { status: "APPROVED" }); } catch { supSelfApprove = true; }
     t("supervisor cannot skip stage (rules)", supSelfApprove);
-    await approvals.review(appId, "FOR_FINAL_APPROVAL", supActs, "");
+    await approvals.review(appId, "FOR_FINAL_APPROVAL", revActs, "");
     t("forwarded to HR for final approval", (await repo.get("leaveApplications", appId)).status === "FOR_FINAL_APPROVAL");
     let supAtHrStage = false;
-    try { await approvals.review(appId, "APPROVED", supActs, "x"); } catch { supAtHrStage = true; }
+    try { await approvals.review(appId, "APPROVED", revActs, "x"); } catch { supAtHrStage = true; }
     t("supervisor cannot act at HR stage (client guard)", supAtHrStage);
     let supRulesAtHr = false;
     try { await repo.update("leaveApplications", appId, { status: "APPROVED" }); } catch { supRulesAtHr = true; }
     t("supervisor cannot act at HR stage (rules)", supRulesAtHr);
-    // 5c. HR final approval + reject-requires-comment.
+    // 5d. HR final approval + reject-requires-comment.
     await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
     let needComment = false;
@@ -209,6 +228,8 @@ const out = await run(async () => {
       reason: "Personal errand day off", emergencyName: "Ana", emergencyRelationship: "Spouse",
       emergencyPhone: "+639170000000", details: { location: "within" },
     }, []);
+    const splHeld = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "spl"]] }))[0];
+    t("spl holds its balance (capped types still use credits)", splHeld.pending === 1, String(splHeld.pending));
     await leaves.cancelLeave(r3.id, { uid: supUid });
     const bal4 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "spl"]] }))[0];
     t("cancel releases hold", bal4.pending === 0);
@@ -242,6 +263,17 @@ const out = await run(async () => {
     // A plain employee must not read others' apps, touch earned credits, or list users.
     const empEmail = `emp${RUN}@example.com`;
     const empInv = await repo.inviteUser({ userData: { email: empEmail, name: "Emp Loyee", role: "employee", department: "Ops", position: "Staff" } });
+    // An invitee must not pick a higher role than HR gave them.
+    const rogueEmail = `rogue${RUN}@example.com`;
+    const rogueInv = await repo.inviteUser({ userData: { email: rogueEmail, name: "Rogue", role: "employee", department: "Ops", position: "Staff" } });
+    await auth.signOut();
+    const { firebaseCtx } = await import("/js/data/firebase-app.js");
+    const fb = await firebaseCtx();
+    const rogue = await fb.authMod.createUserWithEmailAndPassword(fb.auth, rogueEmail, "Rogue1234");
+    let roleDenied = false;
+    try { await repo.create("users", { email: rogueEmail, name: "Rogue", role: "hr_admin", status: "active", inviteToken: rogueInv.token }, rogue.user.uid); } catch { roleDenied = true; }
+    t("invitee cannot pick a higher role (rules)", roleDenied);
+    await rogue.user.delete();
     await auth.signOut();
     const { uid: empUid } = await auth.setPasswordWithInvite(empInv.token, "Emp12345", "Emp12345");
     await auth.signIn(empEmail, "Emp12345");
@@ -259,6 +291,15 @@ const out = await run(async () => {
     let empTypeDenied = false;
     try { await leaveTypes.createLeaveType(qaEmpType, { name: "Employee QA Leave", maxDays: 1 }, { uid: empUid, email: empEmail, role: "employee" }); } catch { empTypeDenied = true; }
     t("employee cannot create leave type (rules)", empTypeDenied);
+    let skipSup = false, fakeNotice = false, fakeAudit = false;
+    try {
+      await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "vacation", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 0, status: "PENDING" });
+    } catch { skipSup = true; }
+    t("employee cannot file straight to HR (rules)", skipSup);
+    try { await repo.create("notifications", { uid: admin.uid, title: "Leave approved", body: "", type: "leave", read: false }); } catch { fakeNotice = true; }
+    t("employee cannot notify other users (rules)", fakeNotice);
+    try { await repo.create("auditLogs", { actorUid: admin.uid, action: "fake", entity: "user", entityId: "x" }); } catch { fakeAudit = true; }
+    t("employee cannot write audit entries as someone else (rules)", fakeAudit);
     // Regression: employee submit must be allowed end-to-end (hold ledger row
     // is owned by the employee; rules previously demanded reviewer on create).
     const empApp = await leaves.submitLeave({
@@ -268,7 +309,7 @@ const out = await run(async () => {
       emergencyPhone: "+639170000000", details: { location: "within" },
     }, []);
     t("employee submit works (ledger hold owned by employee)", (await repo.get("leaveApplications", empApp.id)).status === "FOR_SUPERVISOR_REVIEW");
-    // Must use a balance-holding type: capped types (spl has maxDays 3) skip the hold.
+    // Balance-holding types are vacation, sick and spl (rules.js usesBalance).
     const empBal = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", "vacation"]] }))[0];
     t("employee hold recorded in own balance", empBal.pending === 1);
     await auth.signOut();

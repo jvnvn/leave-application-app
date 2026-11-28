@@ -177,16 +177,15 @@ export async function createUser(data, actor) {
 }
 
 export async function sendPasswordReset(email) {
-  // Spark plan, no Functions: Auth's own email flow + an HR-visible request.
-  // Silent for unknown emails so accounts can't be enumerated.
-  await repo.requestPasswordReset({ email }).catch(() => ({ ok: true }));
+  // Spark plan, no Functions: Auth's own reset email is the only path.
+  // Same answer for unknown emails so accounts can't be enumerated.
   try {
     const { auth, mod } = await firebaseAuth();
     await mod.sendPasswordResetEmail(auth, String(email).trim());
-  } catch {
-    // Unknown email or mail failure — HR request above is the fallback path.
+  } catch (err) {
+    if (err && err.code === "auth/network-request-failed") throw new Error("Network error. Check your connection and try again.");
   }
-  return { ok: true, message: "If the account exists, a reset email was sent. Otherwise HR has been notified and will send you a link." };
+  return { ok: true, message: "If the account exists, a reset email was sent. Check your inbox and spam folder, or ask HR for help." };
 }
 
 export async function setPasswordWithInvite(token, newPassword, confirm) {
