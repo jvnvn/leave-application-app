@@ -15,7 +15,7 @@
  *   repo.submitApplication({ application, documents }) -> { id, workingDays }
  *   repo.reviewApplication({ applicationId, action, actor, comment }) -> { ok }
  *   repo.cancelApplication({ applicationId, actor }) -> { ok }
- *   repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor }) -> { ok }
+ *   repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor, type? }) -> { ok }
  *   repo.seedReferenceData() -> { ok }   (idempotent)
  *   Account invites (HR-created accounts have NO password until redeemed;
  *   forgot-password uses Firebase Auth's own reset email):
@@ -43,12 +43,12 @@
  * converts to/from Timestamp / serverTimestamp.
  *
  * Collections:
- *   users/{uid}                  email,name,role,employeeNo,department,position,status,dateHired,phone,avatarColor,supervisorUid,createdAt
+ *   users/{uid}                  email,name,role,employeeNo,sex,department,position,status,dateHired,phone,avatarColor,supervisorUid,createdAt
  *   departments/{id}             name
  *   leaveTypes/{code}            code,name,active,requiresDoc,maxDays,description
  *   leaveBalances/{uid_code}     uid,leaveTypeCode,earned,used,pending
- *   leaveBalanceTransactions/{id} uid,leaveTypeCode,type(credit|debit|hold|release|adjust),days,applicationId,reason,actorUid,createdAt
- *   leaveApplications/{id}       uid,employeeName,department,position,leaveTypeCode,leaveTypeName,startDate,endDate,workingDays,reason,emergencyName,emergencyRelationship,emergencyPhone,details{},status,submittedAt,updatedAt
+ *   leaveBalanceTransactions/{id} uid,leaveTypeCode,type(credit|debit|hold|release|adjust|extra_work),days,applicationId,reason,actorUid,createdAt
+ *   leaveApplications/{id}       uid,employeeName,department,position,leaveTypeCode,leaveTypeName,startDate,endDate,workingDays,reason,emergencyName,emergencyRelationship,emergencyPhone,details{},recommendation{decision,reason,byUid,byName,at},status,submittedAt,updatedAt
  *     approvals/{id}             step,approverUid,approverName,role,action,comment,timestamp
  *     documents/{id}             fileName,path,size,mimeType,uploadedAt
  *   notifications/{id}           uid,title,body,type,read,createdAt

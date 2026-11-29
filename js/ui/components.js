@@ -147,3 +147,18 @@ export function timelineHtml(history) {
     <span style="font-size:12px;color:var(--muted)">${esc(h.approverName || "")} · ${esc(h.timestamp || "")}</span>
   </li>`).join("")}</ul>`;
 }
+
+/** Single-series bar charts (one hue, no legend; the card title names it).
+ * entries: [[label, value], ...]. Hover/focus shows the exact value. */
+export function hBars(entries, unit = "") {
+  const max = Math.max(1, ...entries.map(([, v]) => v));
+  if (!entries.length) return `<p class="muted">No data yet.</p>`;
+  return `<div class="hbars">${entries.map(([k, v]) => `<div class="hbar" tabindex="0" title="${esc(k)}: ${v}${unit}">
+    <span class="hbar-lbl ow">${esc(k)}</span><span class="hbar-track"><span class="hbar-fill" style="width:${(v / max) * 100}%"></span></span><span class="hbar-val">${v}</span></div>`).join("")}</div>`;
+}
+
+export function columns(entries, unit = "") {
+  const max = Math.max(1, ...entries.map(([, v]) => v));
+  return `<div class="cols" role="img" aria-label="${esc(entries.map(([k, v]) => `${k}: ${v}${unit}`).join(", "))}">${entries.map(([k, v]) => `<div class="col" tabindex="0" title="${esc(k)}: ${v}${unit}">
+    <span class="col-val">${v || ""}</span><span class="col-bar" style="height:${(v / max) * 100}%"></span><span class="col-lbl">${esc(k)}</span></div>`).join("")}</div>`;
+}

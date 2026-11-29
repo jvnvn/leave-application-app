@@ -159,6 +159,9 @@ const out = await run(async () => {
     let hrRulesDenied = false;
     try { await repo.update("leaveApplications", appId, { status: "FOR_FINAL_APPROVAL" }); } catch { hrRulesDenied = true; }
     t("hr cannot act at supervisor stage (rules)", hrRulesDenied);
+    let hrProfileEdit = true;
+    try { await repo.update("users", supUid, { employeeNo: "2024-0001", sex: "male", dateHired: "2024-01-15", phone: "09171234567" }); } catch { hrProfileEdit = false; }
+    t("hr_staff can set ID no., sex, hire date, mobile", hrProfileEdit);
     // A second supervisor reviews Sam's application: nobody reviews their own.
     const revEmail = `rev${RUN}@example.com`;
     const revInv = await repo.inviteUser({ userData: { email: revEmail, name: "Rita Reviewer", role: "supervisor", department: "Engineering", position: "Lead" } });
@@ -173,6 +176,9 @@ const out = await run(async () => {
     let ownRules = false;
     try { await repo.update("leaveApplications", appId, { status: "FOR_FINAL_APPROVAL" }); } catch { ownRules = true; }
     t("supervisor cannot review own application (rules)", ownRules);
+    let ownRec = false;
+    try { await repo.update("leaveApplications", appId, { recommendation: { decision: "approval" } }); } catch { ownRec = true; }
+    t("applicant cannot write own recommendation (rules)", ownRec);
     // 5c. Reviewer supervisor: stage-skip + rule probes, then forward to HR.
     await auth.signOut();
     await auth.signIn(revEmail, "Rev12345");
@@ -196,12 +202,21 @@ const out = await run(async () => {
     let supRulesAtHr = false;
     try { await repo.update("leaveApplications", appId, { status: "APPROVED" }); } catch { supRulesAtHr = true; }
     t("supervisor cannot act at HR stage (rules)", supRulesAtHr);
+    let supRec = false;
+    try { await approvals.recommend(appId, "approval", "", revActs); } catch { supRec = true; }
+    t("supervisor cannot write the HR recommendation (rules)", supRec);
     // 5d. HR final approval + reject-requires-comment.
     await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
     let needComment = false;
     try { await approvals.review(appId, "REJECTED", adminActs, ""); } catch { needComment = true; }
     t("reject without comment refused", needComment);
+    let noReason = false;
+    try { await approvals.recommend(appId, "disapproval", "", adminActs); } catch { noReason = true; }
+    t("disapproval recommendation needs a reason", noReason);
+    await approvals.recommend(appId, "approval", "", adminActs);
+    const recd = await repo.get("leaveApplications", appId);
+    t("HR recommendation saved, status unchanged", recd.recommendation && recd.recommendation.decision === "approval" && recd.status === "FOR_FINAL_APPROVAL");
     await approvals.review(appId, "APPROVED", adminActs, "Enjoy!");
     const bal2 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "vacation"]] }))[0];
     t("approve moves pending->used", bal2.used === 2 && bal2.pending === 0, JSON.stringify({ p: bal2.pending, u: bal2.used }));
@@ -262,7 +277,7 @@ const out = await run(async () => {
     }, []);
     // A plain employee must not read others' apps, touch earned credits, or list users.
     const empEmail = `emp${RUN}@example.com`;
-    const empInv = await repo.inviteUser({ userData: { email: empEmail, name: "Emp Loyee", role: "employee", department: "Ops", position: "Staff" } });
+    const empInv = await repo.inviteUser({ userData: { email: empEmail, name: "Emp Loyee", role: "employee", department: "Ops", position: "Staff", sex: "male" } });
     // An invitee must not pick a higher role than HR gave them.
     const rogueEmail = `rogue${RUN}@example.com`;
     const rogueInv = await repo.inviteUser({ userData: { email: rogueEmail, name: "Rogue", role: "employee", department: "Ops", position: "Staff" } });
@@ -296,6 +311,15 @@ const out = await run(async () => {
       await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "vacation", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 0, status: "PENDING" });
     } catch { skipSup = true; }
     t("employee cannot file straight to HR (rules)", skipSup);
+    let maleMat = false, maleMatClient = false;
+    try {
+      await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "maternity", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 5, status: "FOR_SUPERVISOR_REVIEW" });
+    } catch { maleMat = true; }
+    t("male employee cannot file maternity leave (rules)", maleMat);
+    try {
+      await leaves.submitLeave({ uid: empUid, employeeName: "Emp Loyee", leaveTypeCode: "maternity", startDate: "2026-12-14", endDate: "2026-12-18", reason: "test only", details: {} }, []);
+    } catch (e) { maleMatClient = /not available/.test(e.message); }
+    t("male employee cannot file maternity leave (app)", maleMatClient);
     try { await repo.create("notifications", { uid: admin.uid, title: "Leave approved", body: "", type: "leave", read: false }); } catch { fakeNotice = true; }
     t("employee cannot notify other users (rules)", fakeNotice);
     try { await repo.create("auditLogs", { actorUid: admin.uid, action: "fake", entity: "user", entityId: "x" }); } catch { fakeAudit = true; }

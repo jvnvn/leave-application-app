@@ -44,9 +44,23 @@ service cloud.firestore {
         || (resource.data.role != 'sys_admin' && (
           (role == 'hr_admin' && !keys.hasAny(['role']))
           || ((role == 'hr_staff' || role == 'supervisor')
-            && keys.hasOnly(['name', 'department', 'position', 'phone', 'status', 'supervisorUid', 'dateHired', 'avatarColor', 'updatedAt'])))));
+            && keys.hasOnly(['name', 'employeeNo', 'sex', 'department', 'position', 'phone', 'status', 'supervisorUid', 'dateHired', 'avatarColor', 'updatedAt'])))));
     }
     function owner() { return resource.data.uid == myUid(); }
+    // Maternity and women's leave are for women, paternity for men. Unset sex allows all.
+    function sexOk(code, sex) {
+      return !(code in ['maternity', 'magna_carta'] && sex == 'male') && !(code == 'paternity' && sex == 'female');
+    }
+    // Reviewers move the status; HR may also write the 7.B recommendation alone
+    // while the application is undecided.
+    function staffUpdate(role) {
+      let from = resource.data.status;
+      let to = request.resource.data.status;
+      return (validTransition(from, to) && reviewerStageOk(role, from, to))
+        || (isHr(role) && from == to
+          && from in ['PENDING', 'UNDER_REVIEW', 'FOR_SUPERVISOR_REVIEW', 'FOR_FINAL_APPROVAL']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recommendation', 'updatedAt']));
+    }
 
     function validTransition(from, to) {
       return (from == 'DRAFT' && to in ['PENDING', 'CANCELLED'])
@@ -107,13 +121,13 @@ service cloud.firestore {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/leaveApplications/$(appId)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
       allow create: if signedIn() && request.resource.data.uid == myUid()
-        && request.resource.data.status == 'FOR_SUPERVISOR_REVIEW';
+        && request.resource.data.status == 'FOR_SUPERVISOR_REVIEW'
+        && sexOk(request.resource.data.leaveTypeCode, get(/databases/$(database)/documents/users/$(myUid())).data.get('sex', ''));
       // Owners may only cancel; nobody reviews their own application.
       allow update: if signedIn()
         && request.resource.data.uid == resource.data.uid
-        && validTransition(resource.data.status, request.resource.data.status)
-        && (owner() && request.resource.data.status == 'CANCELLED'
-          || (!owner() && reviewerStageOk(myRole(), resource.data.status, request.resource.data.status)));
+        && (owner() && request.resource.data.status == 'CANCELLED' && validTransition(resource.data.status, 'CANCELLED')
+          || (!owner() && staffUpdate(myRole())));
       allow delete: if false;
 
       // Review timelines and attachments are private to the applicant and

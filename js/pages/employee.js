@@ -2,9 +2,9 @@
  * Notifications, Profile. One render(state) per screen; wizard state object
  * + draft autosave so updates never wipe the form. */
 import { requireEmployee } from "../core/router.js";
-import { esc, qs, qsa, debounce, avatarColor } from "../core/dom.js";
+import { esc, qs, qsa, debounce, avatarColor, restrictInput } from "../core/dom.js";
 import { initials, daysLabel } from "../core/format.js";
-import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication, remaining, usesBalance } from "../core/rules.js";
+import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication, remaining, usesBalance, sexAllows } from "../core/rules.js";
 import { todayISO, monthGrid, monthLabel, addMonths, parseISODate } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
 import { LEAVE_DETAIL_FIELDS, HOLIDAY_KIND_LABELS } from "../core/constants.js";
@@ -18,6 +18,7 @@ import { getSettings } from "../services/settings.js";
 import { upload, getUrl, storagePath } from "../services/files.js";
 import { balanceCard, requestCard, skeletonList, emptyState, errorState, openSheet, openModal, closeOverlays, avatarHtml, timelineHtml, statusPill, xIcon } from "../ui/components.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
+import { mountFooter } from "../ui/footer.js";
 import * as draftStore from "../data/draft.js";
 
 installGlobalHandlers();
@@ -27,6 +28,7 @@ const user = await requireEmployee();
 if (!user) throw new Error("redirect");
 
 const app = qs("#app");
+mountFooter(qs(".emp-col"));
 let tab = "home";
 let filter = "all";
 let calYear, calMonth;
@@ -111,6 +113,11 @@ async function renderHome() {
     return balanceCard({ name, remaining: b.remaining, quota: b.earned, color });
   });
   const unpaidTaken = apps.filter((a) => a.leaveTypeCode === "unpaid" && a.status === "APPROVED").reduce((s, a) => s + (a.workingDays || 0), 0);
+  const empty = bals.filter((b) => usesBalance(b.leaveTypeCode) && b.remaining <= 0).map((b) => b.leaveTypeName);
+  if (empty.length && !sessionStorage.getItem("lms.noCreditShown")) {
+    sessionStorage.setItem("lms.noCreditShown", "1");
+    toast(`No available credits: ${empty.join(", ")}`, "error");
+  }
   cards.push(balanceCard({ name: "Unpaid Taken", remaining: unpaidTaken, quota: 0, color: "var(--green)" }));
   const pending = apps.filter((a) => ["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL", "DRAFT"].includes(a.status));
   const recent = apps.slice(0, 3);
@@ -266,12 +273,16 @@ function renderWizard() {
         emergencyName: state.emergencyName, emergencyPhone: state.emergencyPhone,
         leaveType: lt ? { code: lt.code || lt.id, requiresDoc: lt.requiresDoc } : null,
         details: state.details, documents: state.documents, charLimit: (settingsCache && settingsCache.charLimit) || 500,
+        today: todayISO(), holidays: holidaysCache, sex: user.sex,
       };
       const errs = lt ? validateApplication(draft) : ["Choose a leave type"];
       return { days, lt, errs, valid: errs.length === 0 && days > 0 };
     };
     const { days, lt, errs, valid } = currentValidation();
     const fields = LEAVE_DETAIL_FIELDS[state.leaveTypeCode] || [];
+    const today = todayISO();
+    const minDate = state.leaveTypeCode === "sick" ? "" : today;
+    const maxDate = `${+today.slice(0, 4) + 1}${today.slice(4)}`;
     const reviewHtml = ({ valid: ok, lt: type, errs: problems, days: n }) => ok
       ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(type.name)}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} days)</dd></dl></div>`
       : `<div class="card" style="padding:16px"><ul style="margin:0;padding-left:18px;color:var(--muted);font-size:14px">${(n <= 0 && state.startDate && state.endDate ? ["Selected range has 0 working days"] : problems).map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
@@ -279,7 +290,7 @@ function renderWizard() {
     <div class="wiz-head"><button class="icon-btn" id="wiz-back" aria-label="Back">←</button>
       <h2 class="wiz-title">Request Leave</h2><div class="wiz-sub">New Application for Leave</div></div>
     <div class="emp-sec"><p class="sec-label">1. Leave category type</p>
-      <div class="tile-grid">${typesCache.map((t) => {
+      <div class="tile-grid">${typesCache.filter((t) => sexAllows(t.code || t.id, user.sex)).map((t) => {
         const code = t.code || t.id;
         const sel = state.leaveTypeCode === code;
         const rem = remByCode.get(code);
@@ -294,15 +305,15 @@ function renderWizard() {
     </div></div>` : ""}
     <div class="emp-sec"><p class="sec-label">2. Choose absence interval</p><div class="card" style="padding:16px">
       <div class="date-row">
-        <div><label class="sec-label" for="start">Start</label><input class="field" id="start" type="date" value="${esc(state.startDate)}"></div>
-        <div><label class="sec-label" for="end">End</label><input class="field" id="end" type="date" value="${esc(state.endDate)}"></div>
+        <div><label class="sec-label" for="start">Start</label><input class="field" id="start" type="date" min="${esc(minDate)}" max="${esc(maxDate)}" value="${esc(state.startDate)}"></div>
+        <div><label class="sec-label" for="end">End</label><input class="field" id="end" type="date" min="${esc(state.startDate || minDate)}" max="${esc(maxDate)}" value="${esc(state.endDate)}"></div>
       </div>
       <div class="days-live">${state.startDate && state.endDate ? `${days} working day${days === 1 ? "" : "s"}` : "Pick start and end dates"}</div>
     </div></div>
     <div class="emp-sec"><p class="sec-label">3. Emergency callback contact</p><div class="card" style="padding:16px">
       <label class="sec-label" for="emg-name">Name</label><input class="field ow" id="emg-name" value="${esc(state.emergencyName)}" style="margin-bottom:10px">
       <label class="sec-label" for="emg-rel">Relationship</label><input class="field ow" id="emg-rel" value="${esc(state.emergencyRelationship)}" style="margin-bottom:10px">
-      <label class="sec-label" for="emg-phone">Phone</label><input class="field" id="emg-phone" inputmode="tel" placeholder="+63 9XX XXX XXXX" value="${esc(state.emergencyPhone)}">
+      <label class="sec-label" for="emg-phone">Phone</label><input class="field" id="emg-phone" inputmode="tel" maxlength="18" placeholder="09171234567" value="${esc(state.emergencyPhone)}">
     </div></div>
     <div class="emp-sec"><p class="sec-label">4. Detail reason and cover details</p>
       <textarea class="field ow" id="reason" aria-label="Reason for leave" maxlength="${(settingsCache && settingsCache.charLimit) || 500}">${esc(state.reason)}</textarea>
@@ -341,7 +352,18 @@ function renderWizard() {
       if (btn) btn.disabled = !v.valid;
     };
     qs("#wiz-back").onclick = () => show("home");
-    qsa("[data-type]", app).forEach((b) => (b.onclick = () => { syncFields(); state.leaveTypeCode = b.dataset.type; state.details = {}; saveDraft(state); draw(); }));
+    restrictInput(qs("#emg-phone"), "digits");
+    restrictInput(qs("#emg-name"), "letters");
+    qsa("[data-type]", app).forEach((b) => (b.onclick = () => {
+      const code = b.dataset.type;
+      if (usesBalance(code) && (remByCode.get(code) || 0) <= 0) {
+        const name = (typesCache.find((t) => (t.code || t.id) === code) || {}).name || code;
+        openModal(`<h3>No available credits</h3><p style="color:var(--muted)">You have <b>0</b> days left for <b>${esc(name)}</b>. Choose another leave type, or ask HR about your credits.</p>
+          <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" data-close>OK</button></div>`);
+        return;
+      }
+      syncFields(); state.leaveTypeCode = code; state.details = {}; saveDraft(state); draw();
+    }));
     qsa("[data-det]", app).forEach((b) => (b.onclick = () => { syncFields(); state.details[b.dataset.det] = b.dataset.val; saveDraft(state); draw(); }));
     qsa("[data-det-input]", app).forEach((inp) => (inp.oninput = debounce(() => { state.details[inp.dataset.detInput] = inp.value; saveDraft(state); refreshSummary(); }, 250)));
     const restick = debounce(() => {
@@ -513,6 +535,8 @@ async function renderProfile() {
       <dt>Email</dt><dd class="ow">${esc(user.email || "")}</dd>
       <dt>Employee No</dt><dd class="ow">${esc(user.employeeNo || "")}</dd>
       <dt>Date hired</dt><dd>${esc(user.dateHired || "")}</dd>
+      <dt>Mobile</dt><dd>${esc(user.phone || "—")}</dd>
+      <dt>Sex</dt><dd>${esc(user.sex || "—")}</dd>
       <dt>Applications</dt><dd>${apps.length}</dd>
     </dl></div></div>
     <div class="emp-sec"><p class="sec-label">Balances</p><div class="bal-grid">
@@ -522,9 +546,15 @@ async function renderProfile() {
   qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
 }
 
-// live notification badge
+// live notification badge + pop-up for notices that arrive while the app is open
 try {
-  subscribeMyNotifications(user.uid, (rows) => { notifCache = rows; });
+  let seen = null;
+  subscribeMyNotifications(user.uid, (rows) => {
+    notifCache = rows;
+    if (seen) rows.filter((n) => !n.read && !seen.has(n.id)).forEach((n) => toast(`🔔 ${n.title}${n.body ? " — " + n.body : ""}`, "info"));
+    seen = new Set(rows.map((n) => n.id));
+    renderNav(rows.filter((n) => !n.read).length);
+  });
 } catch { /* ignore */ }
 
 show("home");

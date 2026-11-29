@@ -5,6 +5,11 @@ import {
   calcWorkingDays,
   isNonWorkingHoliday,
   usesBalance,
+  sexAllows,
+  isPersonName,
+  isPhoneNumber,
+  isEmployeeNo,
+  validateApplication,
 } from "../js/core/rules.js";
 import { HOLIDAY_KIND_LABELS } from "../js/core/constants.js";
 
@@ -36,5 +41,38 @@ t("adoption and rehab need no balance row", () => {
   assert.equal(usesBalance("adoption"), false);
   assert.equal(usesBalance("rehab"), false);
 });
+
+t("sex limits maternity, magna carta and paternity", () => {
+  assert.equal(sexAllows("maternity", "male"), false);
+  assert.equal(sexAllows("magna_carta", "male"), false);
+  assert.equal(sexAllows("paternity", "female"), false);
+  assert.equal(sexAllows("paternity", "male"), true);
+  assert.equal(sexAllows("maternity", ""), true);
+});
+t("names take no digits, numbers take no letters", () => {
+  assert.equal(isPersonName("Ma. Niño Dela Cruz-Reyes"), true);
+  assert.equal(isPersonName("Juan2"), false);
+  assert.equal(isPhoneNumber("+63 917 123 4567"), true);
+  assert.equal(isPhoneNumber("0917abc1234"), false);
+  assert.equal(isEmployeeNo("2024-0012"), true);
+  assert.equal(isEmployeeNo("EMP12"), false);
+});
+const base = {
+  startDate: "2026-12-01", endDate: "2026-12-02", reason: "Family trip home", emergencyName: "Ana Cruz",
+  emergencyPhone: "09171234567", leaveType: { code: "vacation" }, details: { location: "within" }, today: "2026-11-29", holidays: ["2026-12-08"],
+};
+t("valid future dates pass", () => assert.deepEqual(validateApplication(base), []));
+t("past start is refused except for sick leave", () => {
+  assert.ok(validateApplication({ ...base, startDate: "2026-11-24" }).includes("Start date cannot be in the past"));
+  const sick = validateApplication({ ...base, startDate: "2026-11-24", leaveType: { code: "sick" }, details: { care_type: "outpatient", illness: "flu" } });
+  assert.ok(!sick.includes("Start date cannot be in the past"));
+});
+t("weekend, holiday and far-off dates are refused", () => {
+  assert.ok(validateApplication({ ...base, startDate: "2026-12-05", endDate: "2026-12-07" }).includes("Start date falls on a weekend or holiday"));
+  assert.ok(validateApplication({ ...base, endDate: "2026-12-08" }).includes("End date falls on a weekend or holiday"));
+  assert.ok(validateApplication({ ...base, endDate: "2027-12-01" }).includes("Dates must be within one year from today"));
+});
+t("male employee cannot file maternity", () =>
+  assert.ok(validateApplication({ ...base, leaveType: { code: "maternity" }, sex: "male" }).length > 0));
 
 console.log(`\n${n} passed`);

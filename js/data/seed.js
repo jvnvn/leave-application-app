@@ -6,10 +6,21 @@
 export function seedBundle() {
   return {
     departments: [
-      { id: "engineering", name: "Engineering" },
-      { id: "hr", name: "Human Resources" },
-      { id: "finance", name: "Finance" },
-      { id: "operations", name: "Operations" },
+      { id: "mayor", name: "Office of the Mayor" },
+      { id: "vice_mayor", name: "Office of the Vice Mayor" },
+      { id: "sb", name: "Sangguniang Bayan" },
+      { id: "hrmo", name: "Human Resource Management Office" },
+      { id: "treasury", name: "Municipal Treasurer's Office" },
+      { id: "accounting", name: "Municipal Accounting Office" },
+      { id: "budget", name: "Municipal Budget Office" },
+      { id: "assessor", name: "Municipal Assessor's Office" },
+      { id: "engineering", name: "Municipal Engineering Office" },
+      { id: "health", name: "Municipal Health Office" },
+      { id: "mswdo", name: "Municipal Social Welfare and Development Office" },
+      { id: "agriculture", name: "Municipal Agriculture Office" },
+      { id: "mpdo", name: "Municipal Planning and Development Office" },
+      { id: "civil_registry", name: "Municipal Civil Registrar's Office" },
+      { id: "mdrrmo", name: "Municipal Disaster Risk Reduction and Management Office" },
     ],
     leaveTypes: [
       { code: "vacation", name: "Vacation Leave", active: true, requiresDoc: false, maxDays: 0, description: "" },
@@ -68,8 +79,8 @@ export function seedBundle() {
     ],
     settings: {
       id: "app",
-      orgName: "Sample Organization Inc.",
-      office: "Human Resources Department",
+      orgName: "Municipality of Aurora, Isabela",
+      office: "Human Resource Management Office",
       salaryVisible: false,
       charLimit: 500,
       cancellationPolicy: "Employees may cancel DRAFT, PENDING or UNDER_REVIEW applications.",

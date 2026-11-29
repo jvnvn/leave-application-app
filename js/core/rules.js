@@ -153,6 +153,26 @@ export function usesBalance(leaveTypeCode) {
   return BALANCE_CODES.includes(leaveTypeCode);
 }
 
+/** Leave types limited by sex. An unset sex allows every type. */
+export const FEMALE_ONLY = ["maternity", "magna_carta"];
+export const MALE_ONLY = ["paternity"];
+export function sexAllows(leaveTypeCode, sex) {
+  if (sex === "male") return !FEMALE_ONLY.includes(leaveTypeCode);
+  if (sex === "female") return !MALE_ONLY.includes(leaveTypeCode);
+  return true;
+}
+
+/** Field checks: names take no digits, numbers take no letters. */
+export function isPersonName(s) {
+  return /^[\p{L}][\p{L} .'-]*$/u.test(String(s || "").trim());
+}
+export function isPhoneNumber(s) {
+  return /^\+?\d{7,15}$/.test(String(s || "").replace(/[\s-]/g, ""));
+}
+export function isEmployeeNo(s) {
+  return /^\d[\d-]{0,19}$/.test(String(s || "").trim());
+}
+
 /** remaining = earned - used - pending */
 export function remaining(earned, used, pending) {
   return (earned || 0) - (used || 0) - (pending || 0);
@@ -173,6 +193,17 @@ export function validateApplication(draft) {
   const errs = [];
   if (!draft.startDate || !draft.endDate) errs.push("Start and end dates required");
   else if (draft.endDate < draft.startDate) errs.push("End date cannot be before start date");
+  else if (draft.today) {
+    // Sick leave is filed on return, so only it may start in the past.
+    const code0 = draft.leaveType && draft.leaveType.code;
+    if (code0 !== "sick" && draft.startDate < draft.today) errs.push("Start date cannot be in the past");
+    const [y, m, d] = draft.today.split("-");
+    if (draft.endDate > `${+y + 1}-${m}-${d}`) errs.push("Dates must be within one year from today");
+    const off = (iso) => { const w = dayOfWeek(iso); return w === 0 || w === 6 || (draft.holidays || []).includes(iso); };
+    if (off(draft.startDate)) errs.push("Start date falls on a weekend or holiday");
+    if (off(draft.endDate)) errs.push("End date falls on a weekend or holiday");
+  }
+  if (draft.emergencyName && !isPersonName(draft.emergencyName)) errs.push("Emergency contact name must have letters only");
   const reason = (draft.reason || "").trim();
   if (!reason) errs.push("Reason is required");
   else {
@@ -181,8 +212,8 @@ export function validateApplication(draft) {
     if (reason.length > lim) errs.push(`Reason exceeds ${lim} characters`);
   }
   if (!draft.emergencyName || !draft.emergencyName.trim()) errs.push("Emergency contact name required");
-  if (!draft.emergencyPhone || String(draft.emergencyPhone).replace(/\D/g, "").length < 7)
-    errs.push("Valid emergency phone required");
+  if (!isPhoneNumber(draft.emergencyPhone)) errs.push("Emergency phone must be 7 to 15 digits, numbers only");
+  if (draft.leaveType && !sexAllows(draft.leaveType.code, draft.sex)) errs.push("This leave type is not available for your sex on record");
   const code = draft.leaveType && draft.leaveType.code;
   const det = draft.details || {};
   if (code === "vacation" || code === "spl") {
