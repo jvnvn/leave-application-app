@@ -42,3 +42,13 @@ export function avatarColor(name) {
 }
 
 export { DIV };
+
+/** Typing filter: "digits" keeps 0-9 (and a leading +), "letters" drops digits. */
+export function restrictInput(input, kind) {
+  if (!input) return;
+  input.addEventListener("input", () => {
+    const v = input.value;
+    const clean = kind === "digits" ? v.replace(/(?!^\+)[^\d\s-]/g, "") : v.replace(/[\d]/g, "");
+    if (clean !== v) input.value = clean;
+  });
+}

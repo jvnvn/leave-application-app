@@ -1,16 +1,16 @@
 /* Admin console. Sections gated by PERMISSIONS/can() — UI hiding is NOT
  * security: Firestore rules must enforce the same permissions. */
 import { requireNonEmployee } from "../core/router.js";
-import { esc, qs, qsa, debounce } from "../core/dom.js";
+import { esc, qs, qsa, debounce, restrictInput } from "../core/dom.js";
 import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { can, ROLES, HOLIDAY_KIND_LABELS } from "../core/constants.js";
-import { isNonWorkingHoliday, reviewActionsFor, reviewStage } from "../core/rules.js";
+import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL } from "../core/constants.js";
+import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmployeeNo, BALANCE_CODES } from "../core/rules.js";
 import { signOut, adminSetPassword } from "../services/auth.js";
-import { allApplications, applicationDetail } from "../services/leaves.js";
+import { allApplications, applicationDetail, myApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust } from "../services/balances.js";
-import { review, pendingQueue } from "../services/approvals.js";
+import { review, pendingQueue, recommend } from "../services/approvals.js";
 import { listEmployees, getEmployee, saveEmployee, setStatus, listDepartments, inviteEmployee, inviteLink } from "../services/employees.js";
 import { listHolidays, saveHoliday, removeHoliday } from "../services/holidays.js";
 import { listLeaveTypes, saveLeaveType, createLeaveType, removeLeaveType } from "../services/leaveTypes.js";
@@ -19,7 +19,9 @@ import { getSettings, saveSettings } from "../services/settings.js";
 import { emailConfigured, sendInviteEmail } from "../services/email.js";
 import { summary } from "../services/reports.js";
 import { getUrl } from "../services/files.js";
-import { skeletonList, emptyState, errorState, openModal, openSheet, closeOverlays, statusPill, timelineHtml, xIcon } from "../ui/components.js";
+import { skeletonList, emptyState, errorState, openModal, openSheet, closeOverlays, statusPill, timelineHtml, xIcon, hBars, columns } from "../ui/components.js";
+import { mountFooter } from "../ui/footer.js";
+import { APP_CONFIG } from "../config.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
 import { repo } from "../data/repository.js";
 
@@ -30,10 +32,12 @@ const user = await requireNonEmployee();
 if (!user) throw new Error("redirect");
 
 const view = qs("#view");
-qs("#who").textContent = `${user.name || user.email} · ${user.role}`;
+qs("#who").textContent = `${user.name || user.email} · ${user.role === "sys_admin" ? "Super admin" : user.role} · ${new Date().toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`;
+mountFooter(qs(".admin-main"));
 qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
 qs("#menu-btn").onclick = () => qs("#sidebar").classList.toggle("open");
 
+// [key, label, permission, group]. The "Super admin" group is sys_admin only.
 const SECTIONS = [
   ["dash", "Dashboard", "reports.view"],
   ["apps", "Applications", "leave.review"],
@@ -45,9 +49,10 @@ const SECTIONS = [
   ["audit", "Audit Log", "audit.view"],
   ["hols", "Holidays", null],
   ["types", "Leave Types", null],
-  ["users", "Users & Roles", "users.manage"],
   ["invites", "Invites & Resets", "invites.manage"],
   ["settings", "Settings", "settings.manage"],
+  ["users", "Users & Roles", "users.manage", "Super admin"],
+  ["system", "System", "seed.run", "Super admin"],
 ];
 
 let section = "dash";
@@ -64,8 +69,12 @@ function visibleSections() {
 }
 
 function renderSide() {
-  qs("#side-nav").innerHTML = visibleSections().map(([k, label]) =>
-    `<button class="side-link ${section === k ? "on" : ""}" data-sec="${k}">${esc(label)}</button>`).join("");
+  let group = "";
+  qs("#side-nav").innerHTML = visibleSections().map(([k, label, , g = ""]) => {
+    const head = g !== group ? `<p class="side-group">${esc(g)}</p>` : "";
+    group = g;
+    return `${head}<button class="side-link ${section === k ? "on" : ""}" data-sec="${k}">${esc(label)}</button>`;
+  }).join("");
   qsa("#side-nav .side-link").forEach((b) => (b.onclick = () => {
     qs("#sidebar").classList.remove("open");
     go(b.dataset.sec);
@@ -93,6 +102,7 @@ async function go(next, arg) {
     else if (next === "users") await vUsers();
     else if (next === "invites") await vInvites();
     else if (next === "settings") await vSettings();
+    else if (next === "system") await vSystem();
   } catch (e) {
     if (seq !== navSeq) return;
     console.error(e);
@@ -115,12 +125,19 @@ async function vDash() {
   const today = todayISO();
   const onLeave = apps.filter((a) => a.status === "APPROVED" && a.startDate <= today && a.endDate >= today).length;
   const recentApps = apps.slice(0, 10);
+  const charts = dashCharts(apps);
   view.innerHTML = `
     <div class="stat-grid">
       <div class="card stat-card"><div class="stat-num">${pending.length}</div><div class="stat-lbl">Pending review</div></div>
       <div class="card stat-card"><div class="stat-num">${approvedMonth}</div><div class="stat-lbl">Approved this month</div></div>
       <div class="card stat-card"><div class="stat-num">${onLeave}</div><div class="stat-lbl">On leave today</div></div>
       <div class="card stat-card"><div class="stat-num">${emps.filter((e) => e.status === "active").length}</div><div class="stat-lbl">Total employees</div></div>
+    </div>
+    <div class="chart-grid">
+      <div class="card panel"><h3>Applications per month</h3><p class="muted" style="margin:-8px 0 8px;font-size:13px">Last 12 months, by start date</p>${columns(charts.months)}</div>
+      <div class="card panel"><h3>Approved leave days by type</h3><p class="muted" style="margin:-8px 0 8px;font-size:13px">This year</p>${hBars(charts.types, " days")}</div>
+      <div class="card panel"><h3>Applications by status</h3>${hBars(charts.status)}</div>
+      <div class="card panel"><h3>Applications by office</h3>${hBars(charts.depts)}</div>
     </div>
     <div class="card panel"><h3>Recent applications</h3>
       <div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Status</th><th></th></tr></thead>
@@ -129,6 +146,29 @@ async function vDash() {
         <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Open</button></td></tr>`).join("") || `<tr><td>No applications</td></tr>`}</tbody></table></div>
     </div>`;
   qsa("[data-open]", view).forEach((b) => (b.onclick = () => go("review", b.dataset.open)));
+}
+
+function dashCharts(apps) {
+  const [y, m] = thisMonth.split("-").map(Number);
+  const months = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    months.push([key, d.toLocaleDateString("en-PH", { month: "short" })]);
+  }
+  const count = (rows, key) => {
+    const out = new Map();
+    for (const a of rows) { const k = key(a); out.set(k, (out.get(k) || 0) + (a._n ?? 1)); }
+    return [...out.entries()].sort((p, q) => q[1] - p[1]);
+  };
+  const year = thisMonth.slice(0, 4);
+  const approved = apps.filter((a) => a.status === "APPROVED" && (a.startDate || "").startsWith(year)).map((a) => ({ ...a, _n: a.workingDays || 0 }));
+  return {
+    months: months.map(([key, label]) => [label, apps.filter((a) => (a.startDate || "").startsWith(key)).length]),
+    types: count(approved, (a) => a.leaveTypeName || a.leaveTypeCode || "Unknown"),
+    status: count(apps, (a) => STATUS_LABEL[a.status] || a.status),
+    depts: count(apps, (a) => a.department || "Unknown").slice(0, 8),
+  };
 }
 
 async function vApps() {
@@ -194,6 +234,13 @@ async function vReview(id) {
     : !actions.length && stage
       ? `<p class="muted">${stage === "supervisor" ? "Waiting for supervisor approval" : "Waiting for HR final approval"}</p>`
       : "";
+  const rec = d.recommendation;
+  const recText = rec ? `For ${esc(rec.decision)}${rec.reason ? ` due to: <span class="ow">${esc(rec.reason)}</span>` : ""} — ${esc(rec.byName || "")}, ${esc((rec.at || "").slice(0, 10))}` : "None yet";
+  const mayRecommend = !own && stage && ["hr_staff", "hr_admin", "sys_admin"].includes(user.role);
+  const recHtml = `<h4>7.B Recommendation (HR)</h4><p>${recText}</p>${mayRecommend ? `<div class="filter-row">
+      <select class="field" id="rec-dec" aria-label="Recommendation"><option value="approval" ${rec && rec.decision === "approval" ? "selected" : ""}>For approval</option><option value="disapproval" ${rec && rec.decision === "disapproval" ? "selected" : ""}>For disapproval</option></select>
+      <input class="field ow" id="rec-reason" maxlength="200" placeholder="Reason (required for disapproval)" aria-label="Reason" value="${esc((rec && rec.reason) || "")}">
+      <button class="btn btn-ghost btn-sm" id="rec-save">Save recommendation</button></div>` : ""}`;
   const decisionBtns = actions.map((a) => {
     const label = a === "FOR_FINAL_APPROVAL" ? "Approve — send to HR" : a === "APPROVED" ? (d.status === "FOR_FINAL_APPROVAL" ? "Approve (final)" : "Approve") : "Reject";
     return `<button class="${a === "REJECTED" ? "btn btn-danger" : "btn btn-primary"}" data-act="${a}">${label}</button>`;
@@ -209,6 +256,7 @@ async function vReview(id) {
       <tbody>${bals.map((b) => `<tr><td>${esc(b.leaveTypeCode)}</td><td>${b.earned}</td><td>${b.used}</td><td>${b.pending}</td><td><b>${b.earned - b.used - b.pending}</b></td></tr>`).join("")}</tbody></table></div>
       <h4>Documents</h4><p>${(d.documents || []).map((x) => `<button class="btn btn-ghost btn-sm doc-open" data-path="${esc(x.path || "")}">${esc(x.fileName || "file")}</button>`).join(" ") || "—"}</p>
       <h4>Approval timeline</h4>${timelineHtml(d.approvals)}
+      ${recHtml}
       <h4>Decision</h4>
       ${actions.length
         ? `<label class="sec-label" for="rev-comment">Comment (required to reject)</label>
@@ -218,6 +266,15 @@ async function vReview(id) {
         <a class="btn btn-ghost" href="print.html?id=${esc(d.id)}" target="_blank" rel="noopener">Print form</a>
       </div></div>`;
   qs("#back-q").onclick = () => go("review");
+  const recBtn = qs("#rec-save");
+  if (recBtn) recBtn.onclick = async () => {
+    recBtn.disabled = true;
+    try {
+      await recommend(id, qs("#rec-dec").value, qs("#rec-reason").value, user);
+      toast("Recommendation saved", "success");
+      go("review", id);
+    } catch (e) { toast(e.message, "error"); recBtn.disabled = false; }
+  };
   qsa(".doc-open", view).forEach((b) => (b.onclick = async () => {
     try { window.open(await getUrl(b.dataset.path), "_blank", "noopener"); } catch (e) { toast(e.message, "error"); }
   }));
@@ -283,8 +340,8 @@ async function vEmps() {
   const reload = async () => {
     const rows = (await listEmployees()).filter((e) => e.role !== "sys_admin");
     if (seq !== navSeq || !qs("#emps-out")) return;
-    qs("#emps-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Name</th><th>Email</th><th>Dept</th><th>Role</th><th>Status</th><th></th></tr></thead>
-      <tbody>${rows.map((e) => `<tr><td data-th="Name" class="ow">${esc(e.name || "")}</td><td data-th="Email" class="ow">${esc(e.email || "")}</td>
+    qs("#emps-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>ID no.</th><th>Name</th><th>Email</th><th>Dept</th><th>Role</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows.map((e) => `<tr><td data-th="ID no.">${esc(e.employeeNo || "—")}</td><td data-th="Name" class="ow">${esc(e.name || "")}</td><td data-th="Email" class="ow">${esc(e.email || "")}</td>
         <td data-th="Dept" class="ow">${esc(e.department || "")}</td><td data-th="Role">${esc(e.role || "")}</td><td data-th="Status">${esc(e.status || "")}</td>
         <td><span style="display:flex;gap:4px;flex-wrap:wrap">${can(user, "employees.manage") ? `<button class="btn btn-ghost btn-sm" data-edit="${esc(e.id)}">Edit</button>` : ""}
         ${can(user, "accounts.delete.request") && e.id !== user.uid ? `<button class="btn btn-danger btn-sm" data-del="${esc(e.id)}" data-nm="${esc(e.name || e.email || "")}">Delete</button>` : ""}</span></td></tr>`).join("")}</tbody></table></div>`;
@@ -308,7 +365,7 @@ async function vEmps() {
 }
 
 async function empModal(id, reload) {
-  const e = id ? await getEmployee(id) : { name: "", email: "", role: "employee", department: "", position: "", status: "active", employeeNo: "", phone: "" };
+  const e = id ? await getEmployee(id) : { name: "", email: "", role: "employee", department: "", position: "", status: "active", employeeNo: "", phone: "", sex: "", dateHired: "" };
   const depts = await listDepartments().catch(() => []);
   const mayRole = can(user, "users.manage");
   const mayPw = id && can(user, "accounts.setPassword");
@@ -318,14 +375,35 @@ async function empModal(id, reload) {
     <div><label class="sec-label">Email</label><input class="field ow" id="e-email" value="${esc(e.email || "")}" ${id ? "disabled" : ""}></div>
     <div><label class="sec-label">Department</label><input class="field ow" id="e-dept" list="dept-list" value="${esc(e.department || "")}"><datalist id="dept-list">${depts.map((d) => `<option value="${esc(d.name)}">`).join("")}</datalist></div>
     <div><label class="sec-label">Position</label><input class="field ow" id="e-pos" value="${esc(e.position || "")}"></div>
+    <div><label class="sec-label">Employee ID no.</label><input class="field" id="e-no" inputmode="numeric" maxlength="20" placeholder="e.g. 2024-0012" value="${esc(e.employeeNo || "")}"></div>
+    <div><label class="sec-label">Mobile number</label><input class="field" id="e-phone" inputmode="tel" maxlength="18" placeholder="e.g. 09171234567" value="${esc(e.phone || "")}"></div>
+    <div><label class="sec-label">Sex</label><select class="field" id="e-sex"><option value="">— select —</option>${["female", "male"].map((x) => `<option value="${x}" ${e.sex === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+    <div><label class="sec-label">Date hired</label><input class="field" id="e-hired" type="date" max="${esc(todayISO())}" value="${esc(e.dateHired || "")}"></div>
     <div><label class="sec-label">Role${mayRole ? "" : " (sys admin only)"}</label><select class="field" id="e-role" ${mayRole ? "" : "disabled"}>${ROLES.map((r) => `<option ${e.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>
     <div><label class="sec-label">Status</label><select class="field" id="e-status">${["active", "inactive"].map((s) => `<option ${e.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
     ${mayPw ? `<div><label class="sec-label">New password (optional, min 8)</label><input class="field" id="e-pw1" type="password" autocomplete="new-password"></div>
     <div><label class="sec-label">Confirm new password</label><input class="field" id="e-pw2" type="password" autocomplete="new-password"></div>` : ""}
     </div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="e-save">Save</button></div>`);
+  restrictInput(qs("#e-name"), "letters");
+  restrictInput(qs("#e-no"), "digits");
+  restrictInput(qs("#e-phone"), "digits");
+  const extra = () => ({
+    employeeNo: qs("#e-no").value.trim(), phone: qs("#e-phone").value.replace(/[\s-]/g, ""),
+    sex: qs("#e-sex").value, dateHired: qs("#e-hired").value,
+  });
+  const fieldError = () => {
+    const x = extra();
+    if (!isPersonName(qs("#e-name").value)) return "Name must have letters only";
+    if (x.employeeNo && !isEmployeeNo(x.employeeNo)) return "Employee ID takes numbers and dashes only (e.g. 2024-0012)";
+    if (x.phone && !isPhoneNumber(x.phone)) return "Mobile number must be 7 to 15 digits, numbers only";
+    if (x.dateHired && x.dateHired > todayISO()) return "Date hired cannot be in the future";
+    return "";
+  };
   qs("#e-save").onclick = async () => {
     try {
+      const bad = fieldError();
+      if (bad) { toast(bad, "error"); return; }
       if (!id) {
         if (!qs("#e-email").value.trim()) { toast("Email required", "error"); return; }
         if (!qs("#e-name").value.trim()) { toast("Name required", "error"); return; }
@@ -334,7 +412,7 @@ async function empModal(id, reload) {
         const { token } = await inviteEmployee({
           email, name,
           department: qs("#e-dept").value.trim(), position: qs("#e-pos").value.trim(),
-          role: qs("#e-role").value, employeeNo: "", phone: "",
+          role: qs("#e-role").value, ...extra(),
         }, user);
         const link = inviteLink(token);
         const canEmail = emailConfigured();
@@ -362,7 +440,7 @@ async function empModal(id, reload) {
         toast("Invite created", "success");
         return;
       }
-      await saveEmployee({ name: qs("#e-name").value.trim(), department: qs("#e-dept").value.trim(), position: qs("#e-pos").value.trim(), role: mayRole ? qs("#e-role").value : e.role, status: qs("#e-status").value }, id);
+      await saveEmployee({ name: qs("#e-name").value.trim(), department: qs("#e-dept").value.trim(), position: qs("#e-pos").value.trim(), role: mayRole ? qs("#e-role").value : e.role, status: qs("#e-status").value, ...extra() }, id);
       const pw1 = qs("#e-pw1");
       if (pw1 && pw1.value) {
         if (pw1.value !== qs("#e-pw2").value) { toast("Passwords do not match", "error"); return; }
@@ -379,18 +457,34 @@ async function empModal(id, reload) {
 
 async function vBals(uidFilter) {
   const seq = navSeq;
-  view.innerHTML = `<div class="card panel"><h3>Leave balances</h3><div id="bals-out">${skeletonList(3)}</div></div>
+  view.innerHTML = `<div class="card panel"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="flex:1;margin:0">Leave balances</h3>
+      ${can(user, "balances.adjust") ? `<button class="btn btn-primary btn-sm" id="extra-btn">Add credits for extra work</button>` : ""}</div>
+    <div class="filter-row" style="margin-top:12px">
+      <input class="field" id="b-search" placeholder="Search employee or ID no." aria-label="Search employee">
+      <select class="field" id="b-type" aria-label="Leave type"><option value="">All types</option>${BALANCE_CODES.map((c) => `<option>${c}</option>`).join("")}</select>
+      <select class="field" id="b-left" aria-label="Remaining"><option value="">Any remaining</option><option value="none">No credits left</option><option value="low">5 days or fewer</option></select>
+    </div><div id="bals-out">${skeletonList(3)}</div></div>
     <div class="card panel"><div id="tx-head"><h3>Transaction history</h3></div><div id="tx-out">${skeletonList(2)}</div></div>`;
   const bals = await allBalances();
   const emps = await listEmployees();
   if (seq !== navSeq) return;
   const names = new Map(emps.map((e) => [e.id, e.name]));
-  const rows = uidFilter ? bals.filter((b) => b.uid === uidFilter) : bals;
-  qs("#bals-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th></th></tr></thead>
+  const empNo = new Map(emps.map((e) => [e.id, e.employeeNo || ""]));
+  const drawBals = () => {
+  const q = qs("#b-search").value.trim().toLowerCase();
+  const type = qs("#b-type").value;
+  const left = qs("#b-left").value;
+  const rows = (uidFilter ? bals.filter((b) => b.uid === uidFilter) : bals).filter((b) => {
+    const rem = b.earned - b.used - b.pending;
+    return (!q || `${names.get(b.uid) || ""} ${empNo.get(b.uid)}`.toLowerCase().includes(q))
+      && (!type || b.leaveTypeCode === type)
+      && (left !== "none" || rem <= 0) && (left !== "low" || rem <= 5);
+  }).sort((a, b) => (names.get(a.uid) || "").localeCompare(names.get(b.uid) || "") || a.leaveTypeCode.localeCompare(b.leaveTypeCode));
+  qs("#bals-out").innerHTML = rows.length ? `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th></th></tr></thead>
     <tbody>${rows.map((b) => `<tr><td data-th="Employee" class="ow">${esc(names.get(b.uid) || b.uid)}</td><td data-th="Type">${esc(b.leaveTypeCode)}</td>
       <td data-th="Earned">${b.earned}</td><td data-th="Used">${b.used}</td><td data-th="Pending">${b.pending}</td>
       <td data-th="Remaining"><b>${b.earned - b.used - b.pending}</b></td>
-      <td>${can(user, "balances.adjust") ? `<button class="btn btn-ghost btn-sm" data-adj="${esc(b.uid)}|${esc(b.leaveTypeCode)}">Adjust</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      <td>${can(user, "balances.adjust") ? `<button class="btn btn-ghost btn-sm" data-adj="${esc(b.uid)}|${esc(b.leaveTypeCode)}">Adjust</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No balances match.</p>`;
   qsa("[data-adj]", view).forEach((b) => (b.onclick = () => {
     const [uid, code] = b.dataset.adj.split("|");
     openModal(`<h3>Adjust ${esc(code)}</h3><label class="sec-label">Delta (e.g. 2 or -1)</label>
@@ -406,6 +500,34 @@ async function vBals(uidFilter) {
       } catch (err) { toast(err.message, "error"); }
     };
   }));
+  };
+  ["#b-search", "#b-type", "#b-left"].forEach((sel) => qs(sel).addEventListener("input", debounce(drawBals, 200)));
+  drawBals();
+  const extraBtn = qs("#extra-btn");
+  if (extraBtn) extraBtn.onclick = () => {
+    const people = emps.filter((e) => e.status === "active").sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    openModal(`<h3>Add credits for extra work</h3>
+      <p class="muted" style="font-size:13px">Credits earned for work on weekends, holidays or overtime. They are added to the chosen balance and logged.</p>
+      <label class="sec-label">Employee</label><select class="field" id="x-uid" style="margin-bottom:8px">${people.map((e) => `<option value="${esc(e.id)}">${esc(e.name || e.email)}${e.employeeNo ? ` (${esc(e.employeeNo)})` : ""}</option>`).join("")}</select>
+      <label class="sec-label">Add to</label><select class="field" id="x-type" style="margin-bottom:8px">${BALANCE_CODES.map((c) => `<option>${c}</option>`).join("")}</select>
+      <label class="sec-label">Date of extra work</label><input class="field" id="x-date" type="date" max="${esc(todayISO())}" style="margin-bottom:8px">
+      <label class="sec-label">Days earned (0.5 to 10)</label><input class="field" id="x-days" type="number" min="0.5" max="10" step="0.5" value="1" style="margin-bottom:8px">
+      <label class="sec-label">What work was done (required)</label><input class="field ow" id="x-why" maxlength="200" style="margin-bottom:12px">
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="x-go">Add credits</button></div>`);
+    qs("#x-go").onclick = async () => {
+      const days = Number(qs("#x-days").value);
+      const date = qs("#x-date").value;
+      if (!date || date > todayISO()) { toast("Pick the date the work was done (not in the future)", "error"); return; }
+      if (!(days >= 0.5 && days <= 10)) { toast("Days must be between 0.5 and 10", "error"); return; }
+      if (!qs("#x-why").value.trim()) { toast("Describe the extra work", "error"); return; }
+      try {
+        await adjust(qs("#x-uid").value, qs("#x-type").value, days, `Extra work on ${date}: ${qs("#x-why").value.trim()}`, user, "extra_work");
+        toast(`${days} day(s) added`, "success");
+        closeOverlays();
+        vBals(uidFilter);
+      } catch (err) { toast(err.message, "error"); }
+    };
+  };
   const txUids = [...new Set(bals.map((b) => b.uid))].sort((a, b) => (names.get(a) || a).localeCompare(names.get(b) || b));
   qs("#tx-head").innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0;flex:1">Transaction history</h3>
     <select class="field" id="tx-uid" aria-label="Employee for transaction history" style="max-width:260px"><option value="">All employees</option>
@@ -476,41 +598,128 @@ async function vCal() {
 
 async function vReports() {
   const seq = navSeq;
-  view.innerHTML = `<div class="card panel"><h3>Reports</h3>
-    <div class="filter-row"><input class="field" id="r-from" type="month" value="${esc(thisMonth)}"><input class="field" id="r-to" type="month" value="${esc(thisMonth)}">
-    <button class="btn btn-primary btn-sm" id="r-go">Run</button><button class="btn btn-ghost btn-sm" id="r-csv">Export CSV</button></div>
+  const emps = (await listEmployees()).filter((e) => e.role !== "sys_admin");
+  if (seq !== navSeq) return;
+  view.innerHTML = `<div class="card panel"><h3>Individual record</h3>
+    <p class="muted" style="font-size:13px;margin-top:-6px">Every application of one employee, from the first one up to today, with balances and credit history.</p>
+    <div class="filter-row"><select class="field" id="i-uid" aria-label="Employee"><option value="">Choose an employee…</option>
+      ${emps.map((e) => `<option value="${esc(e.id)}">${esc(e.name || e.email)}${e.employeeNo ? ` (${esc(e.employeeNo)})` : ""}</option>`).join("")}</select>
+      <button class="btn btn-ghost btn-sm" id="i-print">Print</button><button class="btn btn-ghost btn-sm" id="i-csv">Export CSV</button></div>
+    <div id="i-out"></div></div>
+    <div class="card panel"><h3>Detailed report</h3>
+    <div class="filter-row"><input class="field" id="r-from" type="month" value="${esc(thisMonth.slice(0, 4))}-01" aria-label="From month"><input class="field" id="r-to" type="month" value="${esc(thisMonth)}" aria-label="To month">
+    <select class="field" id="r-status" aria-label="Status"><option value="">All statuses</option>${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+    <button class="btn btn-primary btn-sm" id="r-go">Run</button><button class="btn btn-ghost btn-sm" id="r-print">Print</button><button class="btn btn-ghost btn-sm" id="r-csv">Export CSV</button></div>
     <div id="r-out">${skeletonList(2)}</div></div>`;
+  const appRows = (rows, withName) => `<div class="table-scroll"><table class="data stackable"><thead><tr>${withName ? "<th>Employee</th><th>Office</th>" : ""}<th>Filed</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Reason</th></tr></thead>
+    <tbody>${rows.map((a) => `<tr>${withName ? `<td data-th="Employee" class="ow">${esc(a.employeeName || "")}</td><td data-th="Office" class="ow">${esc(a.department || "")}</td>` : ""}
+      <td data-th="Filed">${esc((a.submittedAt || "").slice(0, 10))}</td><td data-th="Type">${esc(a.leaveTypeName || a.leaveTypeCode || "")}</td>
+      <td data-th="Dates">${esc(a.startDate || "")} → ${esc(a.endDate || "")}</td><td data-th="Days">${esc(String(a.workingDays || 0))}</td>
+      <td data-th="Status">${statusPill(a.status)}</td><td data-th="Reason" class="ow">${esc(a.reason || "")}</td></tr>`).join("") || `<tr><td>No applications</td></tr>`}</tbody></table></div>`;
+  const csvOf = (rows) => ["filed,employee,office,type,start,end,days,status,reason",
+    ...rows.map((a) => [(a.submittedAt || "").slice(0, 10), a.employeeName, a.department, a.leaveTypeName || a.leaveTypeCode, a.startDate, a.endDate, a.workingDays, a.status, a.reason].map(csvEscape).join(","))].join("\n");
+  // Prints only the chosen card (see the print rules in css/admin.css).
+  const printPart = (id) => { document.body.dataset.printOnly = id; window.print(); delete document.body.dataset.printOnly; };
+
+  let person = null;
+  qs("#i-uid").onchange = async () => {
+    const uid = qs("#i-uid").value;
+    person = null;
+    if (!uid) { qs("#i-out").innerHTML = ""; return; }
+    qs("#i-out").innerHTML = skeletonList(3);
+    const e = emps.find((x) => x.id === uid) || {};
+    const [apps, bals, tx] = await Promise.all([
+      myApplications(uid, "all", 500),
+      Promise.all(BALANCE_CODES.map((c) => repo.get("leaveBalances", `${uid}_${c}`).catch(() => null))),
+      transactions(uid, undefined, 200).catch(() => []),
+    ]);
+    if (seq !== navSeq || qs("#i-uid").value !== uid) return;
+    const sorted = [...apps].sort((p, q) => (p.startDate || "").localeCompare(q.startDate || ""));
+    person = { e, apps: sorted };
+    const taken = (code) => sorted.filter((a) => a.leaveTypeCode === code && a.status === "APPROVED").reduce((n, a) => n + (a.workingDays || 0), 0);
+    qs("#i-out").innerHTML = `<div id="print-person">
+      <h3 class="ow" style="margin-top:8px">${esc(e.name || "")} ${e.employeeNo ? `· ID ${esc(e.employeeNo)}` : ""}</h3>
+      <dl class="kv"><dt>Office</dt><dd class="ow">${esc(e.department || "")}</dd><dt>Position</dt><dd class="ow">${esc(e.position || "")}</dd>
+        <dt>Date hired</dt><dd>${esc(e.dateHired || "—")}</dd><dt>Record period</dt><dd>${esc((sorted[0] || {}).startDate || "—")} to ${esc(todayISO())}</dd>
+        <dt>Applications</dt><dd>${sorted.length} (${sorted.filter((a) => a.status === "APPROVED").length} approved)</dd></dl>
+      <h4>Balances</h4><div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th>Approved days</th></tr></thead>
+        <tbody>${bals.filter(Boolean).map((b) => `<tr><td>${esc(b.leaveTypeCode)}</td><td>${b.earned}</td><td>${b.used}</td><td>${b.pending}</td><td><b>${b.earned - b.used - b.pending}</b></td><td>${taken(b.leaveTypeCode)}</td></tr>`).join("") || `<tr><td>No balances</td></tr>`}</tbody></table></div>
+      <h4>Leave history</h4>${appRows(sorted, false)}
+      <h4>Credit history</h4>${tx.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>When</th><th>Type</th><th>Days</th><th>Kind</th><th>Reason</th></tr></thead>
+        <tbody>${tx.map((t) => `<tr><td>${esc((t.createdAt || "").slice(0, 10))}</td><td>${esc(t.leaveTypeCode)}</td><td>${esc(String(t.days))}</td><td>${esc(t.type)}</td><td class="ow">${esc(t.reason || "")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No credit changes.</p>`}
+    </div>`;
+  };
+  qs("#i-print").onclick = () => (person ? printPart("print-person") : toast("Choose an employee first", "error"));
+  qs("#i-csv").onclick = () => (person ? downloadTextFile(`leave-record-${(person.e.name || "employee").replace(/\W+/g, "-")}.csv`, csvOf(person.apps)) : toast("Choose an employee first", "error"));
+
   let last = null;
   const run = async () => {
     const from = qs("#r-from").value ? qs("#r-from").value + "-01" : undefined;
     const to = qs("#r-to").value ? qs("#r-to").value + "-31" : undefined;
     last = await summary({ from, to });
     if (seq !== navSeq) return;
-    const tbl = (obj) => Object.entries(obj).map(([k, v]) => `<tr><td class="ow">${esc(k)}</td><td>${esc(String(v))}</td></tr>`).join("") || `<tr><td>—</td></tr>`;
-    qs("#r-out").innerHTML = `<p>Total applications: <b>${last.total}</b></p>
-      <div class="table-scroll"><table class="data"><thead><tr><th>By type (days)</th><th>Days</th></tr></thead><tbody>${tbl(last.byType)}</tbody></table></div>
-      <div class="table-scroll"><table class="data"><thead><tr><th>By department</th><th>Count</th></tr></thead><tbody>${tbl(last.byDept)}</tbody></table></div>
-      <div class="table-scroll"><table class="data"><thead><tr><th>By month</th><th>Count</th></tr></thead><tbody>${tbl(last.byMonth)}</tbody></table></div>
-      <div class="table-scroll"><table class="data"><thead><tr><th>By status</th><th>Count</th></tr></thead><tbody>${tbl(last.byStatus)}</tbody></table></div>`;
+    const st = qs("#r-status").value;
+    const rows = st ? last.rows.filter((a) => a.status === st) : last.rows;
+    last.shown = [...rows].sort((p, q) => (p.startDate || "").localeCompare(q.startDate || ""));
+    const days = rows.reduce((n, a) => n + (a.workingDays || 0), 0);
+    const tbl = (obj) => Object.entries(obj).map(([k, v]) => `<tr><td class="ow">${esc(STATUS_LABEL[k] || k)}</td><td>${esc(String(v))}</td></tr>`).join("") || `<tr><td>—</td></tr>`;
+    qs("#r-out").innerHTML = `<div id="print-report"><p>Period <b>${esc(from || "start")}</b> to <b>${esc((to || "").slice(0, 7) || "today")}</b> · <b>${rows.length}</b> applications · <b>${days}</b> working days</p>
+      <div class="chart-grid">
+        <div class="table-scroll"><table class="data"><thead><tr><th>By type</th><th>Days</th></tr></thead><tbody>${tbl(last.byType)}</tbody></table></div>
+        <div class="table-scroll"><table class="data"><thead><tr><th>By office</th><th>Count</th></tr></thead><tbody>${tbl(last.byDept)}</tbody></table></div>
+        <div class="table-scroll"><table class="data"><thead><tr><th>By month</th><th>Count</th></tr></thead><tbody>${tbl(last.byMonth)}</tbody></table></div>
+        <div class="table-scroll"><table class="data"><thead><tr><th>By status</th><th>Count</th></tr></thead><tbody>${tbl(last.byStatus)}</tbody></table></div>
+      </div>
+      <h4>All applications in this period</h4>${appRows(last.shown, true)}</div>`;
   };
   qs("#r-go").onclick = run;
-  qs("#r-csv").onclick = () => {
-    if (!last) { toast("Run the report first", "error"); return; }
-    const lines = ["id,employee,department,type,start,end,days,status,reason"];
-    for (const a of last.rows) lines.push([a.id, a.employeeName, a.department, a.leaveTypeCode, a.startDate, a.endDate, a.workingDays, a.status, a.reason].map(csvEscape).join(","));
-    downloadTextFile("leave-report.csv", lines.join("\n"));
-  };
+  qs("#r-status").onchange = run;
+  qs("#r-print").onclick = () => (last ? printPart("print-report") : toast("Run the report first", "error"));
+  qs("#r-csv").onclick = () => (last ? downloadTextFile("leave-report.csv", csvOf(last.shown)) : toast("Run the report first", "error"));
   await run();
 }
 
+const ACTION_LABEL = {
+  user_invited: "Invited a new user",
+  application_submitted: "Filed a leave application",
+  application_for_final_approval: "Approved and sent to HR",
+  application_approved: "Gave final approval",
+  application_rejected: "Rejected an application",
+  user_deleted: "Deleted an account",
+  settings_updated: "Changed settings",
+  application_cancelled: "Cancelled an application",
+  recommendation_saved: "Saved a recommendation",
+  password_reset_admin: "Sent a password reset",
+  balance_adjusted: "Adjusted a balance",
+};
+
 async function vAudit() {
   const seq = navSeq;
-  view.innerHTML = `<div class="card panel"><h3>Audit log</h3><div id="a-out">${skeletonList(3)}</div></div>`;
-  const rows = await listAudit({ limit: 200 });
+  view.innerHTML = `<div class="card panel"><h3>Audit log</h3>
+    <div class="filter-row"><input class="field" id="a-q" placeholder="Search person or action" aria-label="Search audit log"></div>
+    <div id="a-out">${skeletonList(3)}</div></div>`;
+  const [rows, emps] = await Promise.all([listAudit({ limit: 300 }), listEmployees()]);
   if (seq !== navSeq) return;
-  qs("#a-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Entity</th><th>Description</th></tr></thead>
-    <tbody>${rows.map((r) => `<tr><td data-th="When">${esc((r.createdAt || "").slice(0, 16))}</td><td data-th="Actor" class="ow">${esc(r.actorEmail || r.actorUid || "")}</td>
-      <td data-th="Action" class="ow">${esc(r.action)}</td><td data-th="Entity">${esc(r.entity)} ${esc(r.entityId)}</td><td data-th="Description" class="ow">${esc(r.description || "")}</td></tr>`).join("") || `<tr><td>No entries</td></tr>`}</tbody></table></div>`;
+  const people = new Map(emps.map((e) => [e.id, e]));
+  // Show who did it by name and role; ids and entity codes stay in the database.
+  const who = (r) => {
+    const p = people.get(r.actorUid);
+    return p ? `${p.name || p.email} (${p.role === "sys_admin" ? "super admin" : p.role})` : r.actorEmail || "Removed account";
+  };
+  const target = (r) => {
+    if (r.entity === "user") { const p = people.get(r.entityId); return p ? p.name || p.email : r.entityId && r.entityId.includes("@") ? r.entityId : ""; }
+    return "";
+  };
+  const human = (a) => ACTION_LABEL[a] || String(a || "").replace(/_/g, " ");
+  const draw = () => {
+    const q = qs("#a-q").value.trim().toLowerCase();
+    const list = rows.filter((r) => !q || `${who(r)} ${human(r.action)} ${r.description || ""} ${target(r)}`.toLowerCase().includes(q));
+    qs("#a-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
+    <tbody>${list.map((r) => `<tr><td data-th="When">${esc((r.createdAt || "").slice(0, 16).replace("T", " "))}</td><td data-th="Who" class="ow">${esc(who(r))}</td>
+      <td data-th="What" class="ow">${esc(human(r.action))}</td><td data-th="Details" class="ow">${esc([target(r), r.description].filter(Boolean).join(" · "))}</td></tr>`).join("") || `<tr><td>No entries</td></tr>`}</tbody></table></div>`;
+  };
+  qs("#a-q").addEventListener("input", debounce(draw, 200));
+  draw();
 }
 
 async function vHols() {
@@ -668,10 +877,7 @@ async function vUsers() {
 
 async function vSettings() {
   const seq = navSeq;
-  view.innerHTML = `<div class="card panel"><h3>Settings</h3><div id="s-out">${skeletonList(3)}</div></div>
-    <div class="card panel"><h3>Reference data</h3>
-      <p style="color:var(--muted);font-size:14px">Re-seeds leave types, holidays, settings and departments without touching accounts or applications.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" id="seed-ref">Seed reference data</button></div></div>`;
+  view.innerHTML = `<div class="card panel"><h3>Settings</h3><div id="s-out">${skeletonList(3)}</div></div>`;
   const s = await getSettings();
   if (seq !== navSeq) return;
   qs("#s-out").innerHTML = `<div class="form-grid">
@@ -700,11 +906,44 @@ async function vSettings() {
       toast("Settings saved", "success");
     } catch (e) { toast(e.message, "error"); }
   };
+}
+
+// Super admin only: system facts and maintenance.
+async function vSystem() {
+  const seq = navSeq;
+  view.innerHTML = skeletonList(3);
+  const [emps, apps, bals] = await Promise.all([listEmployees(), allApplications({ limit: 1000 }), allBalances()]);
+  if (seq !== navSeq) return;
+  const byRole = ROLES.map((r) => [r === "sys_admin" ? "super admin" : r, emps.filter((e) => e.role === r).length]);
+  view.innerHTML = `<div class="card panel"><h3>System</h3><dl class="kv">
+      <dt>App</dt><dd>${esc(APP_CONFIG.appName)} v${esc(APP_CONFIG.version)}</dd>
+      <dt>Organization</dt><dd>${esc(APP_CONFIG.orgName)}</dd>
+      <dt>Database</dt><dd>${esc(APP_CONFIG.useEmulator ? "Local emulator" : APP_CONFIG.firebaseConfig.projectId)}</dd>
+      <dt>Accounts</dt><dd>${emps.length} (${emps.filter((e) => e.status !== "active").length} inactive)</dd>
+      <dt>Applications</dt><dd>${apps.length}</dd><dt>Balance rows</dt><dd>${bals.length}</dd></dl></div>
+    <div class="card panel"><h3>Accounts by role</h3>${hBars(byRole)}</div>
+    <div class="card panel"><h3>Reference data</h3>
+      <p style="color:var(--muted);font-size:14px">Re-seeds leave types, holidays, settings and offices without touching accounts or applications.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" id="seed-ref">Seed reference data</button></div></div>`;
   qs("#seed-ref").onclick = async () => {
     try { await repo.seedReferenceData(); toast("Reference data seeded", "success"); }
     catch (e) { toast(e.message, "error"); }
   };
 }
 
+// Pop-up when a new application reaches a stage this reviewer can act on.
+function watchQueue() {
+  let seen = null;
+  try {
+    repo.subscribe("leaveApplications", { where: [["status", "in", ["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL"]]], limit: 200 }, (rows) => {
+      const mine = rows.filter((a) => a.uid !== user.uid && reviewActionsFor(user.role, a.status).length);
+      if (seen) mine.filter((a) => !seen.has(`${a.id}:${a.status}`)).forEach((a) =>
+        toast(`🔔 New for your review: ${a.employeeName || "An employee"} — ${a.leaveTypeName || a.leaveTypeCode || "leave"}`, "info"));
+      seen = new Set(mine.map((a) => `${a.id}:${a.status}`));
+    });
+  } catch (e) { console.error(e); }
+}
+
 renderSide();
 go("dash");
+if (can(user, "leave.review")) watchQueue();

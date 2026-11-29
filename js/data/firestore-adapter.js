@@ -12,7 +12,7 @@
  * Dates of leave stay "YYYY-MM-DD" strings; timestamps convert ISO string
  * <-> Date (stored as Firestore Timestamp) at this boundary only.
  */
-import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance } from "../core/rules.js";
+import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows } from "../core/rules.js";
 import { firebaseCtx } from "./firebase-app.js";
 
 const SUBS = { approvals: "approvals", documents: "documents" };
@@ -234,6 +234,8 @@ export const firestoreAdapter = {
       const ltSnap = await tx.get(fsMod.doc(db, "leaveTypes", application.leaveTypeCode));
       const peekBid = `${application.uid}_${application.leaveTypeCode}`;
       const peekSnap = await tx.get(fsMod.doc(db, "leaveBalances", peekBid));
+      const meSnap = await tx.get(fsMod.doc(db, "users", application.uid));
+      if (!sexAllows(application.leaveTypeCode, meSnap.exists() ? meSnap.data().sex : "")) throw new Error("This leave type is not available for your sex on record");
       if (!ltSnap.exists() || ltSnap.data().active === false) throw new Error("Invalid or disabled leave type");
       const lt = { code: application.leaveTypeCode, ...ltSnap.data() };
       const days = calcWorkingDays(application.startDate, application.endDate, holidayDates);
@@ -332,16 +334,17 @@ export const firestoreAdapter = {
     return { id: ref.id };
   },
 
-  async adjustBalance({ uid, leaveTypeCode, delta, reason, actor }) {
+  async adjustBalance({ uid, leaveTypeCode, delta, reason, actor, type = "adjust" }) {
     const { db, fns } = await context();
     const { fsMod } = fns;
     if (!reason || !reason.trim()) throw new Error("A reason is required");
+    if (!Number.isFinite(delta) || delta === 0) throw new Error("Enter a non-zero number of days");
     return fsMod.runTransaction(db, async (tx) => {
       const bId = `${uid}_${leaveTypeCode}`;
       const bSnap = await tx.get(fsMod.doc(db, "leaveBalances", bId));
       const bal = bSnap.exists() ? bSnap.data() : { earned: 0, used: 0, pending: 0 };
       tx.set(fsMod.doc(db, "leaveBalances", bId), { ...bal, uid, leaveTypeCode, earned: (bal.earned || 0) + delta });
-      tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid, leaveTypeCode, type: "adjust", days: delta, reason, actorUid: actor.uid, createdAt: new Date() });
+      tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid, leaveTypeCode, type, days: delta, reason, actorUid: actor.uid, createdAt: new Date() });
       return { ok: true };
     });
   },

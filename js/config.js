@@ -6,6 +6,7 @@
  */
 export const APP_CONFIG = {
   appName: "Leave Management System",
+  version: "1.1.0",
   orgName: "Municipality of Aurora, Isabela",
   // Firebase Web SDK (modular) is loaded lazily via dynamic import() from the
   // official gstatic CDN on first data access.

@@ -11,3 +11,15 @@ export async function pendingQueue(limit = 200) {
     limit,
   });
 }
+
+/** HR's 7.B recommendation, printed on the form. Status does not change. */
+export async function recommend(applicationId, decision, reason, actor) {
+  if (!["approval", "disapproval"].includes(decision)) throw new Error("Choose For approval or For disapproval");
+  if (decision === "disapproval" && !String(reason || "").trim()) throw new Error("Give the reason for disapproval");
+  const at = new Date().toISOString();
+  await repo.update("leaveApplications", applicationId, {
+    recommendation: { decision, reason: String(reason || "").trim(), byUid: actor.uid, byName: actor.name || actor.email || "", at },
+    updatedAt: at,
+  });
+  await repo.create("auditLogs", { actorUid: actor.uid, actorEmail: actor.email || "", action: "recommendation_saved", entity: "leave_application", entityId: applicationId, description: `For ${decision}`, createdAt: at }).catch(() => {});
+}

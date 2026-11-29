@@ -17,8 +17,8 @@ export async function balanceFor(uid, leaveTypeCode) {
   return { ...b, remaining: remaining(b.earned, b.used, b.pending) };
 }
 
-export async function adjust(uid, leaveTypeCode, delta, reason, actor) {
-  return repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor });
+export async function adjust(uid, leaveTypeCode, delta, reason, actor, type) {
+  return repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor, type });
 }
 
 export async function transactions(uid, leaveTypeCode, limit = 100) {

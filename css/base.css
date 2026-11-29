@@ -152,3 +152,7 @@ table.data th { font-size: var(--fs-xs); text-transform: uppercase; letter-spaci
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+.app-footer { text-align: center; color: var(--muted); font-size: 12px; padding: 16px 12px; border-top: 1px solid var(--line); margin-top: 24px; }
+.emp-col .emp-body { padding-bottom: 0; }
+.emp-col .app-footer { margin-bottom: calc(96px + env(safe-area-inset-bottom)); }
