@@ -12,7 +12,7 @@
  * Dates of leave stay "YYYY-MM-DD" strings; timestamps convert ISO string
  * <-> Date (stored as Firestore Timestamp) at this boundary only.
  */
-import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows } from "../core/rules.js";
+import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows, normalizePhone } from "../core/rules.js";
 import { firebaseCtx } from "./firebase-app.js";
 
 const SUBS = { approvals: "approvals", documents: "documents" };
@@ -390,7 +390,12 @@ export const firestoreAdapter = {
       const uSnap = await tx.get(fsMod.doc(db, "users", r.uid));
       if (!uSnap.exists()) throw new Error("Account already gone");
       if (uSnap.data().role === "sys_admin") throw new Error("System administrator accounts cannot be deleted");
+      const phone = normalizePhone(uSnap.data().phone);
+      const pRef = phone ? fsMod.doc(db, "phoneLogins", phone) : null;
+      const pSnap = pRef ? await tx.get(pRef) : null;
       tx.delete(fsMod.doc(db, "users", r.uid));
+      // The mobile number stops signing in to the deleted account.
+      if (pSnap && pSnap.exists() && pSnap.data().email === uSnap.data().email) tx.delete(pRef);
       tx.delete(rRef);
       tx.set(fsMod.doc(fsMod.collection(db, "auditLogs")), { actorUid: actor.uid, action: "user_deleted", entity: "user", entityId: r.uid, createdAt: new Date() });
       return r.uid;

@@ -169,6 +169,13 @@ export function isPersonName(s) {
 export function isPhoneNumber(s) {
   return /^\+?\d{7,15}$/.test(String(s || "").replace(/[\s-]/g, ""));
 }
+/** One spelling per PH mobile number: "+63 917 123 4567" -> "09171234567". */
+export function normalizePhone(s) {
+  const d = String(s || "").replace(/\D/g, "");
+  if (d.length === 12 && d.startsWith("63")) return "0" + d.slice(2);
+  if (d.length === 10 && d.startsWith("9")) return "0" + d;
+  return d;
+}
 export function isEmployeeNo(s) {
   return /^\d[\d-]{0,19}$/.test(String(s || "").trim());
 }

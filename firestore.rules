@@ -213,6 +213,22 @@ service cloud.firestore {
       allow delete: if signedIn() && (isHr(myRole()) || myEmail() == resource.data.email);
     }
 
+    // Sign-in by mobile number: phoneLogins/{09XXXXXXXXX} = { email }. Read
+    // only by exact number (no listing). Staff who may edit a profile's phone
+    // keep it in sync; an existing number is never silently moved to
+    // another email (delete first).
+    match /phoneLogins/{phone} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn() && isReviewer(myRole())
+        && request.resource.data.keys().hasOnly(['email', 'updatedAt'])
+        && request.resource.data.email is string;
+      allow update: if signedIn() && isReviewer(myRole())
+        && request.resource.data.keys().hasOnly(['email', 'updatedAt'])
+        && request.resource.data.email == resource.data.email;
+      allow delete: if signedIn() && isReviewer(myRole());
+    }
+
     match /fileBlobs/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/fileBlobs/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());

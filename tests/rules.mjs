@@ -10,6 +10,7 @@ import {
   isPhoneNumber,
   isEmployeeNo,
   validateApplication,
+  normalizePhone,
 } from "../js/core/rules.js";
 import { HOLIDAY_KIND_LABELS } from "../js/core/constants.js";
 
@@ -74,5 +75,9 @@ t("weekend, holiday and far-off dates are refused", () => {
 });
 t("male employee cannot file maternity", () =>
   assert.ok(validateApplication({ ...base, leaveType: { code: "maternity" }, sex: "male" }).length > 0));
+
+t("mobile numbers normalize to one key", () => {
+  for (const v of ["09171234567", "+63 917 123 4567", "639171234567", "917-123-4567"]) assert.equal(normalizePhone(v), "09171234567", v);
+});
 
 console.log(`\n${n} passed`);

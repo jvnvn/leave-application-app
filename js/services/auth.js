@@ -4,7 +4,7 @@
  * against live Auth. */
 import { repo } from "../data/repository.js";
 import { firebaseCtx } from "../data/firebase-app.js";
-import { inviteStatus } from "../core/rules.js";
+import { inviteStatus, isPhoneNumber, normalizePhone } from "../core/rules.js";
 
 const SESSION_KEY = "lms.v1.session";
 const subs = new Set();
@@ -62,7 +62,18 @@ function signInErrorMessage(err) {
   }
 }
 
-export async function signIn(email, password) {
+/** Email as typed, or the email linked to a mobile number (null if none). */
+export async function loginEmail(id) {
+  const v = String(id || "").trim();
+  if (v.includes("@")) return v;
+  if (!isPhoneNumber(v)) throw new Error("Enter your email or your mobile number, like 09171234567.");
+  const link = await repo.get("phoneLogins", normalizePhone(v)).catch(() => null);
+  return link ? link.email : null;
+}
+
+export async function signIn(idOrEmail, password) {
+  const email = await loginEmail(idOrEmail);
+  if (!email) throw new Error("Incorrect mobile number or password.");
   const { auth, mod } = await firebaseAuth();
   let cred;
   try {
@@ -180,8 +191,9 @@ export async function sendPasswordReset(email) {
   // Spark plan, no Functions: Auth's own reset email is the only path.
   // Same answer for unknown emails so accounts can't be enumerated.
   try {
+    const address = await loginEmail(email);
     const { auth, mod } = await firebaseAuth();
-    await mod.sendPasswordResetEmail(auth, String(email).trim());
+    if (address) await mod.sendPasswordResetEmail(auth, address);
   } catch (err) {
     if (err && err.code === "auth/network-request-failed") throw new Error("Network error. Check your connection and try again.");
   }

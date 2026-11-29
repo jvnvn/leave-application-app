@@ -1,4 +1,5 @@
 import { repo } from "../data/repository.js";
+import { normalizePhone } from "../core/rules.js";
 
 export async function listEmployees(limit = 500) {
   return repo.list("users", { orderBy: [["name", "asc"]], limit });
@@ -8,9 +9,30 @@ export async function getEmployee(uid) {
   return repo.get("users", uid);
 }
 
+/* Sign-in by mobile number: phoneLogins/{number} -> { email }. One number
+ * belongs to one account; it is checked before anything is saved. */
+async function phoneOwner(phone) {
+  return phone ? repo.get("phoneLogins", phone).catch(() => null) : null;
+}
+async function assertPhoneFree(phone, email) {
+  const owner = await phoneOwner(phone);
+  if (owner && owner.email !== email) throw new Error("This mobile number is already used by another account");
+}
+async function linkPhone(phone, email, oldPhone) {
+  if (phone && !(await phoneOwner(phone))) await repo.create("phoneLogins", { email, updatedAt: new Date() }, phone);
+  if (oldPhone && oldPhone !== phone) {
+    const old = await phoneOwner(oldPhone);
+    if (old && old.email === email) await repo.remove("phoneLogins", oldPhone);
+  }
+}
+
 export async function saveEmployee(data, id) {
   if (id) {
-    await repo.update("users", id, data);
+    const before = data.phone !== undefined ? await repo.get("users", id) : null;
+    const patch = before ? { ...data, phone: normalizePhone(data.phone) } : data;
+    if (before) await assertPhoneFree(patch.phone, before.email);
+    await repo.update("users", id, patch);
+    if (before) await linkPhone(patch.phone, before.email, normalizePhone(before.phone));
     return id;
   }
   return repo.create("users", { status: "active", ...(data || {}) });
@@ -18,7 +40,12 @@ export async function saveEmployee(data, id) {
 
 /** HR creates an account: user has NO password until the invite link is used. */
 export async function inviteEmployee(data, createdBy) {
-  return repo.inviteUser({ userData: { ...data, createdBy: (createdBy && createdBy.uid) || "" } });
+  const email = String(data.email || "").toLowerCase().trim();
+  const phone = normalizePhone(data.phone);
+  await assertPhoneFree(phone, email);
+  const res = await repo.inviteUser({ userData: { ...data, phone, createdBy: (createdBy && createdBy.uid) || "" } });
+  await linkPhone(phone, email, "");
+  return res;
 }
 
 export function inviteLink(token) {
