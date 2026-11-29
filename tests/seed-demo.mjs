@@ -91,6 +91,7 @@ for (const [i, [name, sex, role, off, position]] of PEOPLE.entries()) {
     supervisorUid: "", createdAt: new Date().toISOString(),
   };
   await db.doc(`users/${uid}`).set(u);
+  await db.doc(`phoneLogins/${u.phone}`).set({ email, updatedAt: new Date() });
   users.push({ uid, ...u });
 }
 

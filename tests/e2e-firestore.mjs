@@ -162,6 +162,22 @@ const out = await run(async () => {
     let hrProfileEdit = true;
     try { await repo.update("users", supUid, { employeeNo: "2024-0001", sex: "male", dateHired: "2024-01-15", phone: "09171234567" }); } catch { hrProfileEdit = false; }
     t("hr_staff can set ID no., sex, hire date, mobile", hrProfileEdit);
+    // Sign-in by mobile number.
+    const employees = await import("/js/services/employees.js");
+    const supPhone = `0917${String(RUN).padStart(7, "0")}`;
+    await employees.saveEmployee({ phone: `+63 ${supPhone.slice(1)}` }, supUid);
+    t("saving a mobile number links it for sign-in", ((await repo.get("phoneLogins", supPhone)) || {}).email === supEmail);
+    let dupPhone = false;
+    try { await employees.saveEmployee({ phone: supPhone }, hrUid); } catch (e) { dupPhone = /already used/.test(e.message); }
+    t("one mobile number cannot belong to two accounts", dupPhone);
+    await auth.signOut();
+    const byPhone = await auth.signIn(supPhone, "Sup12345");
+    t("sign in with mobile number + password", byPhone.uid === supUid, byPhone.role);
+    await auth.signOut();
+    let badPhone = false;
+    try { await auth.signIn(supPhone, "wrong-pass"); } catch (e) { badPhone = /Incorrect/.test(e.message); }
+    t("wrong password with mobile number refused", badPhone);
+    await auth.signIn(hrEmail, "Hr123456");
     // A second supervisor reviews Sam's application: nobody reviews their own.
     const revEmail = `rev${RUN}@example.com`;
     const revInv = await repo.inviteUser({ userData: { email: revEmail, name: "Rita Reviewer", role: "supervisor", department: "Engineering", position: "Lead" } });
@@ -265,6 +281,7 @@ const out = await run(async () => {
     const sup2 = await auth.signIn(sup2Email, "Sup23456");
     await repo.confirmDeletion({ requestId, actor: { uid: sup2.uid, role: "supervisor" } });
     t("supervisor confirm deletes account", (await repo.get("users", supUid)) === null);
+    t("deleting an account frees its mobile number", (await repo.get("phoneLogins", supPhone)) === null);
 
     // 8. Audit trail (as admin — audit is HR-admin-only) + persistence.
     await auth.signOut();
@@ -311,6 +328,11 @@ const out = await run(async () => {
       await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "vacation", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 0, status: "PENDING" });
     } catch { skipSup = true; }
     t("employee cannot file straight to HR (rules)", skipSup);
+    let phoneHijack = false, phoneList = false;
+    try { await repo.create("phoneLogins", { email: empEmail }, "09990000000"); } catch { phoneHijack = true; }
+    t("employee cannot link a mobile number (rules)", phoneHijack);
+    try { await repo.list("phoneLogins", { limit: 5 }); } catch { phoneList = true; }
+    t("nobody can list mobile numbers (rules)", phoneList);
     let maleMat = false, maleMatClient = false;
     try {
       await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "maternity", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 5, status: "FOR_SUPERVISOR_REVIEW" });

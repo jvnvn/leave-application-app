@@ -56,6 +56,7 @@
  *   holidays/{YYYY-MM-DD}        date,name,kind(regular|special|special_working|observance)
  *   invites/{token}              uid,email,kind(invite|reset),status(sent|requested),expiresAt,used,createdAt
  *   pendingProfiles/{token}      (firestore mode) profile waiting for invite redemption; users/{uid} is written from it, uid === Auth uid
+ *   phoneLogins/{09XXXXXXXXX}    email,updatedAt — sign-in by mobile number; get by exact number only
  *   fileBlobs/{id}               (firestore mode, Spark) path,data(base64),size,mimeType,uid,createdAt — ≤700 KB raw
  *   settings/app                 orgName,office,salaryVisible,charLimit,cancellationPolicy,workflowVacation,workflowDefault,uploadMaxMb,notifEnabled,signatories{}
  *
