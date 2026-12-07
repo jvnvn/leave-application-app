@@ -65,6 +65,38 @@ export function calcWorkingDays(startISO, endISO, holidayISOs = []) {
   return n;
 }
 
+/** One employee's year, month by month: approved leave days per type and
+ * worked days (working days in [fromISO, toISO] that were not leave).
+ * Leave counts only its working days, so a leave across a month end or a
+ * holiday is split exactly like submit counts it. */
+export function yearlyLeaveSummary({ year, fromISO, toISO, apps, holidayISOs = [] }) {
+  const hol = new Set(holidayISOs);
+  const months = Array.from({ length: 12 }, () => ({ byType: {}, total: 0, worked: 0 }));
+  const isWork = (d) => { const w = dayOfWeek(d); return w !== 0 && w !== 6 && !hol.has(d); };
+  const leaveDay = new Map(); // date -> leave type code (first approved app wins)
+  for (const a of apps) {
+    if (a.status !== "APPROVED" || !a.startDate || !a.endDate) continue;
+    const s = a.startDate > `${year}-01-01` ? a.startDate : `${year}-01-01`;
+    const e = a.endDate < `${year}-12-31` ? a.endDate : `${year}-12-31`;
+    for (let d = s; d <= e; d = nextDay(d)) if (isWork(d) && !leaveDay.has(d)) leaveDay.set(d, a.leaveTypeCode);
+  }
+  for (const [d, code] of leaveDay) {
+    const m = months[+d.slice(5, 7) - 1];
+    m.byType[code] = (m.byType[code] || 0) + 1;
+    m.total++;
+  }
+  for (let d = fromISO; d && toISO && d <= toISO; d = nextDay(d)) {
+    if (isWork(d) && !leaveDay.has(d)) months[+d.slice(5, 7) - 1].worked++;
+  }
+  const totals = { byType: {}, total: 0, worked: 0 };
+  for (const m of months) {
+    for (const [c, n] of Object.entries(m.byType)) totals.byType[c] = (totals.byType[c] || 0) + n;
+    totals.total += m.total;
+    totals.worked += m.worked;
+  }
+  return { months, totals };
+}
+
 /** Holiday kinds that suspend work. Everything else counts as a working day. */
 export const NON_WORKING_HOLIDAY_KINDS = new Set(["regular", "special"]);
 

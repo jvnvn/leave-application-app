@@ -6,7 +6,7 @@ import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
 import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL } from "../core/constants.js";
-import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmployeeNo, BALANCE_CODES } from "../core/rules.js";
+import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmployeeNo, BALANCE_CODES, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword } from "../services/auth.js";
 import { allApplications, applicationDetail, myApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust } from "../services/balances.js";
@@ -93,6 +93,7 @@ async function go(next, arg) {
     else if (next === "apps") await vApps();
     else if (next === "review") await vReview(arg);
     else if (next === "emps") await vEmps();
+    else if (next === "emp") await vEmpYear(arg);
     else if (next === "bals") await vBals(arg);
     else if (next === "cal") await vCal();
     else if (next === "reports") await vReports();
@@ -341,11 +342,12 @@ async function vEmps() {
     const rows = (await listEmployees()).filter((e) => e.role !== "sys_admin");
     if (seq !== navSeq || !qs("#emps-out")) return;
     qs("#emps-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>ID no.</th><th>Name</th><th>Email</th><th>Dept</th><th>Role</th><th>Status</th><th></th></tr></thead>
-      <tbody>${rows.map((e) => `<tr><td data-th="ID no.">${esc(e.employeeNo || "—")}</td><td data-th="Name" class="ow">${esc(e.name || "")}</td><td data-th="Email" class="ow">${esc(e.email || "")}</td>
+      <tbody>${rows.map((e) => `<tr><td data-th="ID no.">${esc(e.employeeNo || "—")}</td><td data-th="Name" class="ow"><button class="link-btn ow" data-sum="${esc(e.id)}" title="Show yearly leave summary">${esc(e.name || "")}</button></td><td data-th="Email" class="ow">${esc(e.email || "")}</td>
         <td data-th="Dept" class="ow">${esc(e.department || "")}</td><td data-th="Role">${esc(e.role || "")}</td><td data-th="Status">${esc(e.status || "")}</td>
         <td><span style="display:flex;gap:4px;flex-wrap:wrap">${can(user, "employees.manage") ? `<button class="btn btn-ghost btn-sm" data-edit="${esc(e.id)}">Edit</button>` : ""}
         ${can(user, "accounts.delete.request") && e.id !== user.uid ? `<button class="btn btn-danger btn-sm" data-del="${esc(e.id)}" data-nm="${esc(e.name || e.email || "")}">Delete</button>` : ""}</span></td></tr>`).join("")}</tbody></table></div>`;
     qsa("[data-edit]", view).forEach((b) => (b.onclick = () => empModal(b.dataset.edit, reload)));
+    qsa("[data-sum]", view).forEach((b) => (b.onclick = () => go("emp", { uid: b.dataset.sum })));
     qsa("[data-del]", view).forEach((b) => (b.onclick = () => {
       openModal(`<h3>Request deletion?</h3><p style="color:var(--muted)"><b class="ow">${esc(b.dataset.nm)}</b> will NOT be deleted yet — a supervisor must confirm first. Their pending applications must already be resolved.</p>
         <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn btn-ghost" data-close>Back</button><button class="btn btn-danger" id="cf-req">Send for confirmation</button></div>`);
@@ -362,6 +364,63 @@ async function vEmps() {
   await reload();
   const add = qs("#add-emp");
   if (add) add.onclick = () => empModal(null, reload);
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** Yearly leave summary for one employee: totals plus a month-by-month table. */
+async function vEmpYear({ uid, year = +todayISO().slice(0, 4) }) {
+  const seq = navSeq;
+  qs("#sec-title").textContent = "Employee leave summary";
+  view.innerHTML = `<div class="card panel">${skeletonList(4)}</div>`;
+  const [emp, apps, holidays, types] = await Promise.all([
+    getEmployee(uid), myApplications(uid, "history", 1000), listHolidays(1000), listLeaveTypes(),
+  ]);
+  if (seq !== navSeq) return;
+  const today = todayISO();
+  const hired = emp.dateHired || "";
+  // Worked days run from the later of Jan 1 / hire date to the earlier of Dec 31 / today.
+  const fromISO = hired > `${year}-01-01` ? hired : `${year}-01-01`;
+  const toISO = today < `${year}-12-31` ? today : `${year}-12-31`;
+  const { months, totals } = yearlyLeaveSummary({
+    year, fromISO, toISO, apps,
+    holidayISOs: holidays.filter((h) => isNonWorkingHoliday(h.kind)).map((h) => h.date || h.id),
+  });
+  const nameOf = { vacation: "Vacation", sick: "Sick" };
+  for (const x of [...apps.map((r) => ({ code: r.leaveTypeCode, name: r.leaveTypeName })), ...types]) if (x.name) nameOf[x.code] = x.name;
+  // Vacation and sick always; any other type only when used this year.
+  const cols = [...new Set(["vacation", "sick", ...Object.keys(totals.byType)])];
+  const thisYear = +today.slice(0, 4);
+  const firstYear = Math.max(2000, Math.min(+hired.slice(0, 4) || thisYear - 5, year));
+  const years = [];
+  for (let y = thisYear; y >= firstYear; y--) years.push(y);
+  const cell = (n) => `<td style="text-align:center">${n || 0}</td>`;
+  view.innerHTML = `<div class="card panel">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      <button class="btn btn-ghost btn-sm" id="back-emps">← Employees</button>
+      <h3 style="flex:1;margin:0" class="ow">${esc(emp.name || emp.email || "")}</h3>
+      <label for="sum-year" class="sec-label" style="margin:0">Year</label>
+      <select class="field" id="sum-year" style="width:auto">${years.map((y) => `<option ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select>
+    </div>
+    <dl class="kv" style="margin-bottom:16px">
+      <dt>Department</dt><dd class="ow">${esc(emp.department || "-")}</dd>
+      <dt>Start date</dt><dd>${esc(hired || "-")}</dd>
+      <dt>Counted</dt><dd>${fromISO <= toISO ? `${esc(fromISO)} to ${esc(toISO)}` : "Not started in this year"}</dd>
+    </dl>
+    <div class="stat-grid">
+      ${cols.map((c) => `<div class="card stat-card"><div class="stat-num">${totals.byType[c] || 0}</div><div class="stat-lbl ow">${esc(nameOf[c] || c)}</div></div>`).join("")}
+      <div class="card stat-card"><div class="stat-num">${totals.total}</div><div class="stat-lbl">Total leave</div></div>
+      <div class="card stat-card"><div class="stat-num">${totals.worked}</div><div class="stat-lbl">Worked days</div></div>
+    </div>
+    <div class="table-scroll"><table class="data"><thead><tr><th>Month</th>
+      ${cols.map((c) => `<th style="text-align:center">${esc(nameOf[c] || c)}</th>`).join("")}<th style="text-align:center">Total leave</th><th style="text-align:center">Worked days</th></tr></thead>
+      <tbody>${months.map((m, i) => `<tr><th scope="row">${MONTHS[i]}</th>${cols.map((c) => cell(m.byType[c])).join("")}${cell(m.total)}${cell(m.worked)}</tr>`).join("")}</tbody>
+      <tfoot><tr><th scope="row">Total</th>${cols.map((c) => cell(totals.byType[c])).join("")}${cell(totals.total)}${cell(totals.worked)}</tr></tfoot>
+    </table></div>
+    <p style="color:var(--muted);font-size:13px;margin-top:8px">Only approved leave counts. Worked days are Monday-Friday working days from the start date up to today, minus holidays and leave.</p>
+  </div>`;
+  qs("#back-emps").onclick = () => go("emps");
+  qs("#sum-year").onchange = (e) => go("emp", { uid, year: +e.target.value });
 }
 
 async function empModal(id, reload) {

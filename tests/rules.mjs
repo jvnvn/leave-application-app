@@ -11,6 +11,7 @@ import {
   isEmployeeNo,
   validateApplication,
   normalizePhone,
+  yearlyLeaveSummary,
 } from "../js/core/rules.js";
 import { HOLIDAY_KIND_LABELS } from "../js/core/constants.js";
 
@@ -37,6 +38,23 @@ t("Araw ng Pagbasa stays a working day", () =>
   assert.equal(calcWorkingDays("2026-11-26", "2026-11-27", []), 2));
 t("calcWorkingDays trusts its input list, so callers must filter", () =>
   assert.equal(calcWorkingDays("2026-11-26", "2026-11-27", ["2026-11-27"]), 1));
+t("yearly summary splits leave by month and skips weekends and holidays", () => {
+  const { months, totals } = yearlyLeaveSummary({
+    year: 2026,
+    fromISO: "2026-01-01",
+    toISO: "2026-01-31",
+    apps: [
+      { status: "APPROVED", leaveTypeCode: "vacation", startDate: "2026-01-05", endDate: "2026-01-06" },
+      { status: "APPROVED", leaveTypeCode: "sick", startDate: "2026-01-09", endDate: "2026-01-12" },
+      { status: "REJECTED", leaveTypeCode: "vacation", startDate: "2026-01-07", endDate: "2026-01-08" },
+    ],
+    holidayISOs: ["2026-01-02"],
+  });
+  assert.deepEqual(months[0].byType, { vacation: 2, sick: 2 });
+  assert.equal(months[0].total, 4);
+  assert.equal(months[0].worked, 17);
+  assert.deepEqual(totals, { byType: { vacation: 2, sick: 2 }, total: 4, worked: 17 });
+});
 t("spl uses its balance even though it has a per-request cap", () => assert.equal(usesBalance("spl"), true));
 t("adoption and rehab need no balance row", () => {
   assert.equal(usesBalance("adoption"), false);
