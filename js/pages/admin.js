@@ -116,6 +116,13 @@ async function go(next, arg) {
 }
 
 const thisMonth = todayISO().slice(0, 7);
+/* Recent applications Clear is a per-device display preference: the records
+ * stay in Applications, and only the cutoff is remembered here. */
+const RECENT_CLEARED_KEY = "lms.recentClearedAt";
+
+function recentCutoff() {
+  try { return localStorage.getItem(RECENT_CLEARED_KEY) || ""; } catch { return ""; }
+}
 
 async function vDash() {
   const seq = navSeq;
@@ -125,11 +132,12 @@ async function vDash() {
   const approvedMonth = apps.filter((a) => a.status === "APPROVED" && (a.startDate || "").slice(0, 7) === thisMonth).length;
   const today = todayISO();
   const onLeave = apps.filter((a) => a.status === "APPROVED" && a.startDate <= today && a.endDate >= today).length;
-  const recentApps = apps.slice(0, 10);
+  const recentApps = apps.filter((a) => (a.submittedAt || "") > recentCutoff()).slice(0, 10);
+  const noRecent = recentCutoff() ? "No new applications since the list was cleared" : "No applications";
   const recentTable = () => `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Status</th><th></th></tr></thead>
       <tbody>${recentApps.map((a) => `<tr><td data-th="Employee" class="ow">${esc(a.employeeName || "")}</td><td data-th="Type">${esc(a.leaveTypeName || "")}</td>
         <td data-th="Dates">${esc(a.startDate || "")} → ${esc(a.endDate || "")}</td><td data-th="Status">${statusPill(a.status)}</td>
-        <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Open</button></td></tr>`).join("") || `<tr><td>No applications</td></tr>`}</tbody></table></div>`;
+        <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Open</button></td></tr>`).join("") || `<tr><td>${noRecent}</td></tr>`}</tbody></table></div>`;
   const charts = dashCharts(apps);
   view.innerHTML = `
     <div class="stat-grid">
@@ -153,17 +161,15 @@ async function vDash() {
   bindOpen(view);
   const clearBtn = qs("#clear-recent");
   if (clearBtn) clearBtn.onclick = () => {
-    const out = qs("#recent-out");
-    out.innerHTML = `<div class="recent-cleared" role="status"><span class="muted">Recent applications hidden for this visit.</span><button class="btn btn-ghost btn-sm" id="undo-recent">Undo</button></div>`;
+    const newest = (recentApps[0] && recentApps[0].submittedAt) || "";
+    const now = new Date().toISOString();
+    // Anything filed after this moment shows up again; older entries stay out.
+    const cutoff = newest > now ? newest : now;
+    try { localStorage.setItem(RECENT_CLEARED_KEY, cutoff); } catch {}
+    qs("#recent-out").innerHTML = `<div class="recent-cleared" role="status"><span class="muted">Recent list cleared. New applications will appear here.</span><button class="btn btn-ghost btn-sm" id="recent-all">View all applications</button></div>`;
     clearBtn.hidden = true;
-    const undo = qs("#undo-recent");
-    undo.onclick = () => {
-      out.innerHTML = recentTable();
-      clearBtn.hidden = false;
-      bindOpen(out);
-      clearBtn.focus();
-    };
-    undo.focus();
+    qs("#recent-all").onclick = () => go("apps");
+    qs("#recent-all").focus();
   };
 }
 
