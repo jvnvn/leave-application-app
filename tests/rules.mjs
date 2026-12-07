@@ -8,6 +8,7 @@ import {
   sexAllows,
   isPersonName,
   isPhoneNumber,
+  isEmailAddress,
   isEmployeeNo,
   validateApplication,
   normalizePhone,
@@ -96,6 +97,18 @@ t("male employee cannot file maternity", () =>
 
 t("mobile numbers normalize to one key", () => {
   for (const v of ["09171234567", "+63 917 123 4567", "639171234567", "917-123-4567"]) assert.equal(normalizePhone(v), "09171234567", v);
+});
+
+t("email check accepts a normal address", () => {
+  assert.equal(isEmailAddress("ana@example.gov.ph"), true);
+  assert.equal(isEmailAddress(" ANA@EXAMPLE.PH "), true);
+});
+
+t("email check rejects a mobile number typed as email", () => {
+  assert.equal(isEmailAddress("09066788317"), false);
+  assert.equal(isEmailAddress("name@example"), false);
+  assert.equal(isEmailAddress("name@.com"), false);
+  assert.equal(isEmailAddress(""), false);
 });
 
 console.log(`\n${n} passed`);

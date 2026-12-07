@@ -201,6 +201,12 @@ export function isPersonName(s) {
 export function isPhoneNumber(s) {
   return /^\+?\d{7,15}$/.test(String(s || "").replace(/[\s-]/g, ""));
 }
+/** Shape Firebase Auth accepts as an email. Also catches a mobile number
+ *  typed into the email field of an invite. */
+export function isEmailAddress(s) {
+  const v = String(s || "").trim();
+  return v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+}
 /** One spelling per PH mobile number: "+63 917 123 4567" -> "09171234567". */
 export function normalizePhone(s) {
   const d = String(s || "").replace(/\D/g, "");

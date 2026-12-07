@@ -12,7 +12,7 @@
  * Dates of leave stay "YYYY-MM-DD" strings; timestamps convert ISO string
  * <-> Date (stored as Firestore Timestamp) at this boundary only.
  */
-import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows, normalizePhone } from "../core/rules.js";
+import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows, normalizePhone, isEmailAddress } from "../core/rules.js";
 import { firebaseCtx } from "./firebase-app.js";
 
 const SUBS = { approvals: "approvals", documents: "documents" };
@@ -176,6 +176,7 @@ export const firestoreAdapter = {
     const me = (auth.currentUser && auth.currentUser.uid) || "";
     const email = String(userData.email || "").toLowerCase().trim();
     if (!email) throw new Error("Email is required");
+    if (!isEmailAddress(email)) throw new Error("Email must be an address like name@example.com");
     const dupSnap = await fsMod.getDocs(fsMod.query(fsMod.collection(db, "users"), fsMod.where("email", "==", email), fsMod.limit(1)));
     if (!dupSnap.empty) throw new Error("An account with this email already exists");
     const pendSnap = await fsMod.getDocs(fsMod.query(fsMod.collection(db, "invites"), fsMod.where("email", "==", email), fsMod.limit(20)));

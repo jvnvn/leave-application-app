@@ -4,7 +4,7 @@
  * against live Auth. */
 import { repo } from "../data/repository.js";
 import { firebaseCtx } from "../data/firebase-app.js";
-import { inviteStatus, isPhoneNumber, normalizePhone } from "../core/rules.js";
+import { inviteStatus, isPhoneNumber, normalizePhone, isEmailAddress } from "../core/rules.js";
 
 const SESSION_KEY = "lms.v1.session";
 const subs = new Set();
@@ -68,7 +68,9 @@ export async function loginEmail(id) {
   if (v.includes("@")) return v;
   if (!isPhoneNumber(v)) throw new Error("Enter your email or your mobile number, like 09171234567.");
   const link = await repo.get("phoneLogins", normalizePhone(v)).catch(() => null);
-  return link ? link.email : null;
+  // Old invites could store a mobile number in the email field; that link
+  // can never sign in, so treat it as an unknown number.
+  return link && isEmailAddress(link.email) ? link.email : null;
 }
 
 export async function signIn(idOrEmail, password) {
@@ -206,12 +208,16 @@ export async function setPasswordWithInvite(token, newPassword, confirm) {
   // claims the waiting profile under their new uid, then burns the invite.
   const inv = await repo.get("invites", token);
   if (inviteStatus(inv) !== "valid") throw new Error("This link is invalid, used, or expired");
+  if (!isEmailAddress(inv.email)) {
+    throw new Error("This invite has a mobile number instead of an email address. Ask HR to re-add the account with a valid email.");
+  }
   const { auth, mod } = await firebaseAuth();
   let cred;
   try {
     cred = await mod.createUserWithEmailAndPassword(auth, inv.email, newPassword);
   } catch (e) {
     if (e && e.code === "auth/email-already-in-use") throw new Error("This link was already used — try signing in instead.");
+    if (e && e.code === "auth/invalid-email") throw new Error("That email address is not valid. Ask HR to re-send the invite.");
     throw e;
   }
   const uid = cred.user.uid;

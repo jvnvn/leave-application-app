@@ -6,7 +6,7 @@ import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
 import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL } from "../core/constants.js";
-import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmployeeNo, BALANCE_CODES, yearlyLeaveSummary } from "../core/rules.js";
+import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, BALANCE_CODES, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword } from "../services/auth.js";
 import { allApplications, applicationDetail, myApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust } from "../services/balances.js";
@@ -431,7 +431,7 @@ async function empModal(id, reload) {
   openModal(`<h3>${id ? "Edit" : "Add"} employee</h3>
     <div class="form-grid">
     <div><label class="sec-label">Name</label><input class="field ow" id="e-name" value="${esc(e.name || "")}"></div>
-    <div><label class="sec-label">Email</label><input class="field ow" id="e-email" value="${esc(e.email || "")}" ${id ? "disabled" : ""}></div>
+    <div><label class="sec-label">Email</label><input class="field ow" id="e-email" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" value="${esc(e.email || "")}" ${id ? "disabled" : ""}></div>
     <div><label class="sec-label">Department</label><input class="field ow" id="e-dept" list="dept-list" value="${esc(e.department || "")}"><datalist id="dept-list">${depts.map((d) => `<option value="${esc(d.name)}">`).join("")}</datalist></div>
     <div><label class="sec-label">Position</label><input class="field ow" id="e-pos" value="${esc(e.position || "")}"></div>
     <div><label class="sec-label">Employee ID no.</label><input class="field" id="e-no" inputmode="numeric" maxlength="20" placeholder="e.g. 2024-0012" value="${esc(e.employeeNo || "")}"></div>
@@ -454,6 +454,7 @@ async function empModal(id, reload) {
   const fieldError = () => {
     const x = extra();
     if (!isPersonName(qs("#e-name").value)) return "Name must have letters only";
+    if (!id && !isEmailAddress(qs("#e-email").value)) return "Email must be an address like name@example.com, not a mobile number";
     if (x.employeeNo && !isEmployeeNo(x.employeeNo)) return "Employee ID takes numbers and dashes only (e.g. 2024-0012)";
     if (x.phone && !isPhoneNumber(x.phone)) return "Mobile number must be 7 to 15 digits, numbers only";
     if (x.dateHired && x.dateHired > todayISO()) return "Date hired cannot be in the future";
@@ -464,7 +465,6 @@ async function empModal(id, reload) {
       const bad = fieldError();
       if (bad) { toast(bad, "error"); return; }
       if (!id) {
-        if (!qs("#e-email").value.trim()) { toast("Email required", "error"); return; }
         if (!qs("#e-name").value.trim()) { toast("Name required", "error"); return; }
         const email = qs("#e-email").value.trim().toLowerCase();
         const name = qs("#e-name").value.trim();

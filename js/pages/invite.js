@@ -1,7 +1,7 @@
 /* invite.html?token=... — set password via HR invite / reset link. */
 import { inviteDetail, setPasswordWithInvite } from "../services/auth.js";
 import { repo } from "../data/repository.js";
-import { inviteStatus } from "../core/rules.js";
+import { inviteStatus, isEmailAddress } from "../core/rules.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
 import { qs, qsa, esc } from "../core/dom.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
@@ -25,6 +25,12 @@ try {
       st === "expired" ? "This link expired (48 hours). Ask HR for a new one." :
       "This link is invalid. Check the full URL from HR."
     )}</p><a class="btn btn-ghost" href="login.html">Back to sign in</a></div>`;
+  } else if (!isEmailAddress(inv.email)) {
+    qs("#inv-title").textContent = "Link needs HR help";
+    body.innerHTML = `<div class="card" style="padding:20px">
+      <p>This invite was created with a mobile number instead of an email address, so a password cannot be set from it.</p>
+      <p style="color:var(--muted);font-size:14px">Ask HR to re-add the account with a valid email address. You can still sign in with that email or your mobile number afterwards.</p>
+      <a class="btn btn-ghost" href="login.html">Back to sign in</a></div>`;
   } else {
     const who = inv.kind === "reset" ? "Choose a new password" : "Create your password to activate the account";
     body.innerHTML = `<div class="card" style="padding:20px">
