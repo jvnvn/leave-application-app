@@ -90,6 +90,8 @@ async function show(next, arg) {
   const unread = notifCache.filter((n) => !n.read).length;
   renderNav(unread);
   window.scrollTo(0, 0);
+  const col = qs(".emp-col");
+  if (col) col.scrollTop = 0; // desktop frame scrolls the column, not the window
 }
 
 // ---------- HOME ----------
