@@ -12,6 +12,7 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 img, svg, video { max-width: 100%; }
+[hidden] { display: none !important; }
 button { font-family: inherit; min-height: 44px; touch-action: manipulation; }
 input, select, textarea { font-family: inherit; font-size: 16px; max-width: 100%; }
 input[type="date"] { min-height: 44px; -webkit-appearance: none; appearance: none; }

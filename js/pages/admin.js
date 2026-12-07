@@ -126,6 +126,10 @@ async function vDash() {
   const today = todayISO();
   const onLeave = apps.filter((a) => a.status === "APPROVED" && a.startDate <= today && a.endDate >= today).length;
   const recentApps = apps.slice(0, 10);
+  const recentTable = () => `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Status</th><th></th></tr></thead>
+      <tbody>${recentApps.map((a) => `<tr><td data-th="Employee" class="ow">${esc(a.employeeName || "")}</td><td data-th="Type">${esc(a.leaveTypeName || "")}</td>
+        <td data-th="Dates">${esc(a.startDate || "")} → ${esc(a.endDate || "")}</td><td data-th="Status">${statusPill(a.status)}</td>
+        <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Open</button></td></tr>`).join("") || `<tr><td>No applications</td></tr>`}</tbody></table></div>`;
   const charts = dashCharts(apps);
   view.innerHTML = `
     <div class="stat-grid">
@@ -140,13 +144,27 @@ async function vDash() {
       <div class="card panel"><h3>Applications by status</h3>${hBars(charts.status)}</div>
       <div class="card panel"><h3>Applications by office</h3>${hBars(charts.depts)}</div>
     </div>
-    <div class="card panel"><h3>Recent applications</h3>
-      <div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Status</th><th></th></tr></thead>
-      <tbody>${recentApps.map((a) => `<tr><td data-th="Employee" class="ow">${esc(a.employeeName || "")}</td><td data-th="Type">${esc(a.leaveTypeName || "")}</td>
-        <td data-th="Dates">${esc(a.startDate || "")} → ${esc(a.endDate || "")}</td><td data-th="Status">${statusPill(a.status)}</td>
-        <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Open</button></td></tr>`).join("") || `<tr><td>No applications</td></tr>`}</tbody></table></div>
+    <div class="card panel">
+      <div class="panel-head"><h3>Recent applications</h3>
+        ${recentApps.length ? `<button class="btn btn-ghost btn-sm" id="clear-recent" aria-label="Clear the recent applications list">Clear</button>` : ""}</div>
+      <div id="recent-out">${recentTable()}</div>
     </div>`;
-  qsa("[data-open]", view).forEach((b) => (b.onclick = () => go("review", b.dataset.open)));
+  const bindOpen = (root) => qsa("[data-open]", root).forEach((b) => (b.onclick = () => go("review", b.dataset.open)));
+  bindOpen(view);
+  const clearBtn = qs("#clear-recent");
+  if (clearBtn) clearBtn.onclick = () => {
+    const out = qs("#recent-out");
+    out.innerHTML = `<div class="recent-cleared" role="status"><span class="muted">Recent applications hidden for this visit.</span><button class="btn btn-ghost btn-sm" id="undo-recent">Undo</button></div>`;
+    clearBtn.hidden = true;
+    const undo = qs("#undo-recent");
+    undo.onclick = () => {
+      out.innerHTML = recentTable();
+      clearBtn.hidden = false;
+      bindOpen(out);
+      clearBtn.focus();
+    };
+    undo.focus();
+  };
 }
 
 function dashCharts(apps) {

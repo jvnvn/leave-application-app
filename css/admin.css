@@ -26,6 +26,10 @@
 .filter-row .field { flex: 1 1 140px; width: auto; }
 .panel { padding: 20px; margin-bottom: 16px; }
 .panel h3 { margin: 0 0 12px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.panel-head h3 { margin: 0; }
+.recent-cleared { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.recent-cleared .muted { font-size: var(--fs-sm); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .form-grid .full { grid-column: 1 / -1; }
 .kv { display: grid; grid-template-columns: minmax(0, 140px) minmax(0, 1fr); gap: 6px 12px; font-size: var(--fs-sm); }
