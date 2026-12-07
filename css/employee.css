@@ -136,3 +136,51 @@ button.cal-day { color: inherit; padding: 0; cursor: pointer; min-height: 44px; 
 }
 .install-steps { margin: 0 0 16px; padding-left: 20px; font-size: var(--fs-base); color: var(--ink-2); }
 .install-steps li { margin-bottom: 6px; }
+
+/* Laptop and desktop: show the app as a phone-sized webview instead of a
+ * narrow column floating in the browser. Phones and tablets keep the
+ * full-screen layout; the frame needs a real pointer, not a touch screen. */
+@media (min-width: 900px) and (hover: hover) and (pointer: fine) {
+  body.emp-app {
+    height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    overflow: hidden;
+    background:
+      radial-gradient(900px 520px at 50% 4%, color-mix(in srgb, var(--card) 70%, transparent), transparent 70%),
+      color-mix(in srgb, var(--navy) 11%, var(--page));
+  }
+  body.emp-app .emp-col {
+    width: 430px;
+    max-width: 430px;
+    height: min(900px, calc(100dvh - 48px));
+    min-height: 0;
+    margin: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
+    background: var(--page);
+    border: 10px solid var(--navy);
+    border-radius: 54px;
+    transform: translateZ(0); /* fixed children belong to the frame */
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--card) 16%, transparent),
+      0 40px 100px -32px color-mix(in srgb, var(--navy) 62%, transparent),
+      0 8px 24px -12px color-mix(in srgb, var(--navy) 32%, transparent);
+  }
+  body.emp-app .emp-col::-webkit-scrollbar { width: 6px; }
+  body.emp-app .emp-col::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--muted) 42%, transparent);
+    border-radius: 99px;
+  }
+  /* While a sheet or modal is up, drop the frame scrollbar so the scrim
+   * covers the full screen edge to edge. */
+  body.emp-app:has(.scrim, .modal-wrap) .emp-col { overflow: hidden; }
+  body.emp-app #toasts { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body.emp-app .sheet,
+  body.emp-app .modal { max-height: 88%; }
+}
+

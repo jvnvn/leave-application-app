@@ -60,7 +60,8 @@ export function openSheet(html) {
   const scrim = document.createElement("div");
   scrim.className = "scrim";
   scrim.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grip"></div>${html}</div>`;
-  document.body.appendChild(scrim);
+  // A sheet belongs to the app view, not the whole browser window.
+  (document.querySelector(".emp-col") || document.body).appendChild(scrim);
   document.body.style.overflow = "hidden";
   const sheet = scrim.firstElementChild;
   const prevFocus = document.activeElement;
@@ -97,7 +98,7 @@ export function openModal(html) {
   const wrap = document.createElement("div");
   wrap.className = "modal-wrap";
   wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
-  document.body.appendChild(wrap);
+  (document.querySelector(".emp-col") || document.body).appendChild(wrap);
   document.body.style.overflow = "hidden";
   const prevFocus = document.activeElement;
   let keyHandler = null;

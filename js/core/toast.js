@@ -8,7 +8,8 @@ function ensure() {
   container = document.createElement("div");
   container.id = "toasts";
   container.setAttribute("aria-live", "polite");
-  document.body.appendChild(container);
+  // Keep toasts inside the phone frame on desktop; elsewhere body is fine.
+  (document.querySelector(".emp-col") || document.body).appendChild(container);
   return container;
 }
 
