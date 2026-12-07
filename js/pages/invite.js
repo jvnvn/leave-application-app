@@ -29,7 +29,7 @@ try {
     qs("#inv-title").textContent = "Link needs HR help";
     body.innerHTML = `<div class="card" style="padding:20px">
       <p>This invite was created with a mobile number instead of an email address, so a password cannot be set from it.</p>
-      <p style="color:var(--muted);font-size:14px">Ask HR to re-add the account with a valid email address. You can still sign in with that email or your mobile number afterwards.</p>
+      <p style="color:var(--muted);font-size:14px">Ask HR to open <b>Invites &amp; Resets</b> and choose <b>Fix email</b>. After they add your email, reload this link to continue.</p>
       <a class="btn btn-ghost" href="login.html">Back to sign in</a></div>`;
   } else {
     const who = inv.kind === "reset" ? "Choose a new password" : "Create your password to activate the account";

@@ -1,6 +1,6 @@
 /* Offline shell cache. Network-first for same-origin GETs; cross-origin
  * requests (Firebase, EmailJS) are never intercepted. */
-const CACHE = "aurora-leave-v1";
+const CACHE = "aurora-leave-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -21,7 +21,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   event.respondWith((async () => {
     try {
-      const response = await fetch(request);
+      // Skip the HTTP cache so a deploy is picked up on the next reload.
+      const response = await fetch(request, { cache: "no-store" });
       if (response.ok) {
         const cache = await caches.open(CACHE);
         cache.put(request, response.clone());

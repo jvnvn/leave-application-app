@@ -11,7 +11,7 @@ import { signOut, adminSetPassword } from "../services/auth.js";
 import { allApplications, applicationDetail, myApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust } from "../services/balances.js";
 import { review, pendingQueue, recommend } from "../services/approvals.js";
-import { listEmployees, getEmployee, saveEmployee, setStatus, listDepartments, inviteEmployee, inviteLink } from "../services/employees.js";
+import { listEmployees, getEmployee, saveEmployee, setStatus, listDepartments, inviteEmployee, inviteLink, repairInviteEmail } from "../services/employees.js";
 import { listHolidays, saveHoliday, removeHoliday } from "../services/holidays.js";
 import { listLeaveTypes, saveLeaveType, createLeaveType, removeLeaveType } from "../services/leaveTypes.js";
 import { listAudit } from "../services/audit.js";
@@ -872,6 +872,29 @@ async function leaveTypeModal(code, done) {
   };
 }
 
+function fixInviteModal(inv, reload) {
+  openModal(`<h3>Fix invite email</h3>
+    <p style="color:var(--muted);font-size:14px">This invite was saved with <b class="ow">${esc(inv.email || "")}</b>, which is not an email address. Enter the employee's email and the same link will start working.</p>
+    <label class="sec-label" for="fix-email">Email</label>
+    <input class="field" id="fix-email" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com">
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="fix-go">Save email</button></div>`);
+  qs("#fix-go").onclick = async () => {
+    const email = qs("#fix-email").value.trim().toLowerCase();
+    if (!isEmailAddress(email)) { toast("Email must be an address like name@example.com", "error"); return; }
+    const btn = qs("#fix-go");
+    btn.disabled = true;
+    try {
+      await repairInviteEmail(inv.token, email);
+      toast("Invite fixed. The same link now works.", "success");
+      closeOverlays();
+      reload();
+    } catch (e) {
+      toast(e.message || "Could not fix the invite", "error");
+      btn.disabled = false;
+    }
+  };
+}
+
 async function vInvites() {
   const seq = navSeq;
   const canEmail = emailConfigured();
@@ -882,14 +905,23 @@ async function vInvites() {
     const all = await repo.list("invites", { orderBy: [["createdAt", "desc"]], limit: 100 });
     if (seq !== navSeq) return;
     const open = all.filter((i) => !i.used);
-    qs("#inv-out").innerHTML = open.length ? open.map((i) => `<div class="doc-row">
-        <span style="flex:1;min-width:0"><b class="ow">${esc(i.email || "")}</b><br>
+    qs("#inv-out").innerHTML = open.length ? open.map((i) => {
+      const badEmail = !isEmailAddress(i.email);
+      return `<div class="doc-row">
+        <span style="flex:1;min-width:0"><b class="ow">${esc(i.email || "")}</b>${badEmail
+          ? ` <span style="color:var(--danger);font-size:12px;font-weight:700">not an email</span>` : ""}<br>
         <span style="font-size:12px;color:var(--muted)">${esc(i.kind)} · ${esc(i.status)} · expires ${esc((i.expiresAt || "").slice(0, 16))}</span></span>
+        ${badEmail ? `<button class="btn btn-primary btn-sm" data-fix="${esc(i.token)}">Fix email</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-copy="${esc(i.token)}">Copy link</button>
-        ${canEmail && i.kind === "invite" ? `<button class="btn btn-ghost btn-sm" data-email="${esc(i.token)}">Email</button>` : ""}
+        ${canEmail && i.kind === "invite" && !badEmail ? `<button class="btn btn-ghost btn-sm" data-email="${esc(i.token)}">Email</button>` : ""}
         <button class="icon-btn danger" data-revoke="${esc(i.token)}" aria-label="Revoke">${xIcon()}</button>
-      </div>`).join("")
+      </div>`;
+    }).join("")
       : `<p style="color:var(--muted)">Nothing pending.</p>`;
+    qsa("[data-fix]", view).forEach((b) => (b.onclick = () => {
+      const row = open.find((i) => i.token === b.dataset.fix);
+      if (row) fixInviteModal(row, reloadInv);
+    }));
     qsa("[data-copy]", view).forEach((b) => (b.onclick = async () => {
       try { await navigator.clipboard.writeText(inviteLink(b.dataset.copy)); toast("Link copied", "success"); }
       catch { toast("Copy failed", "error"); }
