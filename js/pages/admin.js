@@ -8,7 +8,7 @@ import { toast, installGlobalHandlers } from "../core/toast.js";
 import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL } from "../core/constants.js";
 import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, BALANCE_CODES, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword } from "../services/auth.js";
-import { allApplications, applicationDetail, myApplications } from "../services/leaves.js";
+import { allApplications, applicationDetail, myApplications, deleteApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust } from "../services/balances.js";
 import { review, pendingQueue, recommend } from "../services/approvals.js";
 import { listEmployees, getEmployee, saveEmployee, setStatus, listDepartments, inviteEmployee, inviteLink, repairInviteEmail } from "../services/employees.js";
@@ -196,9 +196,36 @@ function dashCharts(apps) {
   };
 }
 
+function openDeleteApps(ids, byId, reload) {
+  const picked = ids.map((id) => byId.get(id)).filter(Boolean);
+  if (!picked.length) return;
+  const n = picked.length;
+  openModal(`<h3>Delete ${n} application${n === 1 ? "" : "s"}?</h3>
+    <p style="color:var(--muted);font-size:14px">This permanently deletes the selected applications. Leave credits they still hold or have used are returned. This cannot be undone.</p>
+    <ul class="del-list">${picked.map((a) => `<li><b class="ow">${esc(a.employeeName || "")}</b> · ${esc(a.leaveTypeName || "")}, ${esc(a.startDate || "")} → ${esc(a.endDate || "")}</li>`).join("")}</ul>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+      <button class="btn btn-ghost" data-close>Cancel</button>
+      <button class="btn btn-danger" id="delete-go">Delete ${n}</button>
+    </div>`);
+  const btn = qs("#delete-go");
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = "Deleting...";
+    const res = await deleteApplications(ids, user);
+    closeOverlays();
+    if (res.failed.length) toast(`Deleted ${res.deleted.length} of ${ids.length}. ${res.failed[0].message}`, "error");
+    else toast(`${res.deleted.length} application${res.deleted.length === 1 ? "" : "s"} deleted`, "success");
+    reload();
+  };
+}
+
 async function vApps() {
   const seq = navSeq;
-  view.innerHTML = `<div class="card panel"><h3>Applications</h3>
+  const canDelete = can(user, "leave.delete");
+  view.innerHTML = `<div class="card panel">
+    <div class="panel-head"><h3>Applications</h3>
+      ${canDelete ? `<div class="bulk-bar" id="bulk-bar" hidden><span id="sel-count" class="muted" aria-live="polite">0 selected</span><button class="btn btn-danger btn-sm" id="delete-selected" disabled>Delete selected</button></div>` : ""}
+    </div>
     <div class="filter-row">
       <select class="field" id="f-status"><option value="">All statuses</option>${["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL", "APPROVED", "REJECTED", "CANCELLED"].map((s) => `<option>${s}</option>`).join("")}</select>
       <input class="field" id="f-search" placeholder="Search by name" aria-label="Search by name">
@@ -214,12 +241,31 @@ async function vApps() {
       to: qs("#f-to").value || undefined,
     });
     if (seq !== navSeq) return;
-    qs("#apps-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Dept</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th></th></tr></thead>
-      <tbody>${rows.map((a) => `<tr><td data-th="Employee" class="ow">${esc(a.employeeName || "")}</td><td data-th="Dept" class="ow">${esc(a.department || "")}</td>
+    const byId = new Map(rows.map((a) => [a.id, a]));
+    qs("#apps-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr>${canDelete ? `<th class="sel-cell"><input type="checkbox" id="sel-all" aria-label="Select all applications"></th>` : ""}<th>Employee</th><th>Dept</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows.map((a) => `<tr>${canDelete ? `<td class="sel-cell" data-th="Select"><input type="checkbox" class="row-check" data-id="${esc(a.id)}" aria-label="Select ${esc(a.employeeName || "this application")}"></td>` : ""}<td data-th="Employee" class="ow">${esc(a.employeeName || "")}</td><td data-th="Dept" class="ow">${esc(a.department || "")}</td>
         <td data-th="Type">${esc(a.leaveTypeName || "")}</td><td data-th="Dates">${esc(a.startDate || "")} → ${esc(a.endDate || "")}</td>
         <td data-th="Days">${esc(String(a.workingDays || 0))}</td><td data-th="Status">${statusPill(a.status)}</td>
-        <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Review</button></td></tr>`).join("") || `<tr><td>No matches</td></tr>`}</tbody></table></div>`;
+        <td><button class="btn btn-ghost btn-sm" data-open="${esc(a.id)}">Review</button></td></tr>`).join("") || `<tr><td colspan="${canDelete ? 8 : 7}">No matches</td></tr>`}</tbody></table></div>`;
     qsa("[data-open]", view).forEach((b) => (b.onclick = () => go("review", b.dataset.open)));
+    if (!canDelete) return;
+    const bar = qs("#bulk-bar");
+    const count = qs("#sel-count");
+    const delBtn = qs("#delete-selected");
+    const allBox = qs("#sel-all");
+    const boxes = qsa(".row-check", view);
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      bar.hidden = n === 0;
+      count.textContent = `${n} selected`;
+      delBtn.disabled = n === 0;
+      allBox.checked = boxes.length > 0 && n === boxes.length;
+      allBox.indeterminate = n > 0 && n < boxes.length;
+    };
+    allBox.onchange = () => { boxes.forEach((b) => (b.checked = allBox.checked)); sync(); };
+    boxes.forEach((b) => (b.onchange = sync));
+    sync();
+    delBtn.onclick = () => openDeleteApps(boxes.filter((b) => b.checked).map((b) => b.dataset.id), byId, reload);
   }, 250);
   ["#f-status", "#f-search", "#f-from", "#f-to"].forEach((s) => qs(s).addEventListener("input", reload));
   await reload();

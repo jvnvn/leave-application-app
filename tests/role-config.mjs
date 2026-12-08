@@ -12,6 +12,7 @@ for (const [permission, roles] of Object.entries(PERMISSIONS)) {
     assert.ok(ROLES.includes(role), `${permission} grants unknown role: ${role}`);
   }
 }
+assert.deepEqual(PERMISSIONS["leave.delete"], ["hr_admin", "sys_admin"]);
 
 assert.equal(reviewStage("FOR_SUPERVISOR_REVIEW"), "supervisor");
 assert.equal(reviewStage("FOR_FINAL_APPROVAL"), "hr");

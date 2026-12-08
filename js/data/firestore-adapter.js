@@ -12,7 +12,7 @@
  * Dates of leave stay "YYYY-MM-DD" strings; timestamps convert ISO string
  * <-> Date (stored as Firestore Timestamp) at this boundary only.
  */
-import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows, normalizePhone, isEmailAddress } from "../core/rules.js";
+import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows, normalizePhone, isEmailAddress, deletionBalanceEffect } from "../core/rules.js";
 import { firebaseCtx } from "./firebase-app.js";
 
 const SUBS = { approvals: "approvals", documents: "documents" };
@@ -322,6 +322,67 @@ export const firestoreAdapter = {
       tx.set(fsMod.doc(fsMod.collection(db, "leaveApplications", applicationId, SUBS.approvals)), { applicationId, step: "CANCELLATION", approverUid: actor.uid, approverName: actor.name || "", role: actor.role || "", action: "CANCELLED", comment: "Cancelled", timestamp: new Date() });
       tx.set(fsMod.doc(fsMod.collection(db, "auditLogs")), { actorUid: actor.uid, action: "application_cancelled", entity: "leave_application", entityId: applicationId, createdAt: new Date() });
       return { ok: true };
+    });
+  },
+
+  /* Admin-only permanent removal. Returns the credits the application still
+   * held, then deletes its review timeline, attachments and file blobs so no
+   * orphaned rows remain. Rules enforce the same admin check. */
+  async deleteApplication({ applicationId, actor }) {
+    if (!actor || !["hr_admin", "sys_admin"].includes(actor.role)) throw new Error("Only an HR admin can delete applications");
+    const { db, fns } = await context();
+    const { fsMod } = fns;
+    // Subcollection reads cannot run inside a transaction, so fetch first.
+    const [apprSnap, docsSnap] = await Promise.all([
+      fsMod.getDocs(fsMod.collection(db, "leaveApplications", applicationId, SUBS.approvals)),
+      fsMod.getDocs(fsMod.collection(db, "leaveApplications", applicationId, SUBS.documents)),
+    ]);
+    const blobSnaps = await Promise.all(docsSnap.docs.map((d) => {
+      const path = (d.data() || {}).path;
+      if (!path) return { docs: [] };
+      return fsMod.getDocs(fsMod.query(fsMod.collection(db, "fileBlobs"), fsMod.where("path", "==", path), fsMod.limit(50)));
+    }));
+    return fsMod.runTransaction(db, async (tx) => {
+      const aRef = fsMod.doc(db, "leaveApplications", applicationId);
+      const aSnap = await tx.get(aRef);
+      if (!aSnap.exists()) throw new Error("Application not found");
+      const app = aSnap.data();
+      const days = Number(app.workingDays) || 0;
+      const bId = `${app.uid}_${app.leaveTypeCode}`;
+      const bRef = fsMod.doc(db, "leaveBalances", bId);
+      const bSnap = await tx.get(bRef);
+      if (usesBalance(app.leaveTypeCode) && bSnap.exists() && days > 0) {
+        const bal = bSnap.data();
+        const effect = deletionBalanceEffect(app.status);
+        const pending = effect.releasePending ? Math.max(0, (bal.pending || 0) - days) : (bal.pending || 0);
+        const used = effect.returnUsed ? Math.max(0, (bal.used || 0) - days) : (bal.used || 0);
+        if (pending !== (bal.pending || 0) || used !== (bal.used || 0)) {
+          tx.update(bRef, { pending, used });
+          tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), {
+            uid: app.uid, leaveTypeCode: app.leaveTypeCode,
+            type: effect.returnUsed ? "adjust" : "release", days, applicationId,
+            reason: `Application deleted by ${actor.name || actor.email || "an HR admin"}`,
+            actorUid: actor.uid, createdAt: new Date(),
+          });
+        }
+      }
+      tx.delete(aRef);
+      for (const d of apprSnap.docs) tx.delete(d.ref);
+      for (const d of docsSnap.docs) tx.delete(d.ref);
+      for (const snap of blobSnaps) for (const d of snap.docs) tx.delete(d.ref);
+      tx.set(fsMod.doc(fsMod.collection(db, "notifications")), {
+        uid: app.uid, title: "Leave application deleted",
+        body: `HR deleted your ${app.leaveTypeName || app.leaveTypeCode} request for ${app.startDate} to ${app.endDate}.`,
+        type: "leave", read: false, createdAt: new Date(),
+      });
+      tx.set(fsMod.doc(fsMod.collection(db, "auditLogs")), {
+        actorUid: actor.uid, actorEmail: actor.email || "",
+        action: "application_deleted", entity: "leave_application", entityId: applicationId,
+        description: `Deleted ${app.leaveTypeName || app.leaveTypeCode} of ${app.employeeName || app.uid} (${app.startDate} to ${app.endDate})`,
+        meta: { status: app.status, workingDays: days },
+        createdAt: new Date(),
+      });
+      return { ok: true, daysReturned: days };
     });
   },
 

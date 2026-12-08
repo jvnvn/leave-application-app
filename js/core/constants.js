@@ -17,6 +17,7 @@ export const PERMISSIONS = {
   "leave.apply": ["employee", "supervisor", "hr_staff", "hr_admin", "sys_admin"],
   "leave.review": ["supervisor", "hr_staff", "hr_admin", "sys_admin"],
   "leave.forward": ["supervisor", "hr_staff", "hr_admin", "sys_admin"],
+  "leave.delete": ["hr_admin", "sys_admin"],
   "balances.view.own": ["employee", "supervisor", "hr_staff", "hr_admin", "sys_admin"],
   "balances.view.all": ["hr_staff", "hr_admin", "sys_admin"],
   "balances.adjust": ["hr_staff", "hr_admin", "sys_admin"],

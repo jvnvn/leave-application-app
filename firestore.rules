@@ -128,7 +128,9 @@ service cloud.firestore {
         && request.resource.data.uid == resource.data.uid
         && (owner() && request.resource.data.status == 'CANCELLED' && validTransition(resource.data.status, 'CANCELLED')
           || (!owner() && staffUpdate(myRole())));
-      allow delete: if false;
+      // Permanent removal is an HR-admin action. The client transaction also
+      // returns any held/used balance and deletes the rows below.
+      allow delete: if signedIn() && isAdmin();
 
       // Review timelines and attachments are private to the applicant and
       // reviewers - knowing an application id must not expose another user's data.
@@ -145,7 +147,9 @@ service cloud.firestore {
         allow read: if appOwner() || (signedIn() && isReviewer(myRole()));
         allow create: if signedIn() && (isReviewer(myRole())
           || (request.resource.data.approverUid == myUid() && appOwnerAfter()));
-        allow update, delete: if false;
+        allow update: if false;
+        // Removed with the application by an HR admin.
+        allow delete: if signedIn() && isAdmin();
       }
       match /documents/{id} {
         allow read: if appOwner() || (signedIn() && isReviewer(myRole()));

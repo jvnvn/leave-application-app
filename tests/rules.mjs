@@ -9,6 +9,7 @@ import {
   isPersonName,
   isPhoneNumber,
   isEmailAddress,
+  deletionBalanceEffect,
   isEmployeeNo,
   validateApplication,
   normalizePhone,
@@ -109,6 +110,16 @@ t("email check rejects a mobile number typed as email", () => {
   assert.equal(isEmailAddress("name@example"), false);
   assert.equal(isEmailAddress("name@.com"), false);
   assert.equal(isEmailAddress(""), false);
+});
+
+t("deleting an application returns only the credits it still holds", () => {
+  for (const status of ["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL"]) {
+    assert.deepEqual(deletionBalanceEffect(status), { releasePending: true, returnUsed: false }, status);
+  }
+  assert.deepEqual(deletionBalanceEffect("APPROVED"), { releasePending: false, returnUsed: true });
+  assert.deepEqual(deletionBalanceEffect("REJECTED"), { releasePending: false, returnUsed: false });
+  assert.deepEqual(deletionBalanceEffect("CANCELLED"), { releasePending: false, returnUsed: false });
+  assert.deepEqual(deletionBalanceEffect("DRAFT"), { releasePending: false, returnUsed: false });
 });
 
 console.log(`\n${n} passed`);

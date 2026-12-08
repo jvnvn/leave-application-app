@@ -15,6 +15,9 @@
  *   repo.submitApplication({ application, documents }) -> { id, workingDays }
  *   repo.reviewApplication({ applicationId, action, actor, comment }) -> { ok }
  *   repo.cancelApplication({ applicationId, actor }) -> { ok }
+ *   repo.deleteApplication({ applicationId, actor }) -> { ok, daysReturned }
+ *     (HR admin only; returns held/used credits, removes approvals,
+ *     documents and file blobs, notifies the employee and writes an audit row)
  *   repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor, type? }) -> { ok }
  *   repo.seedReferenceData() -> { ok }   (idempotent)
  *   Account invites (HR-created accounts have NO password until redeemed;

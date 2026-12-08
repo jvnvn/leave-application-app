@@ -45,6 +45,22 @@ export async function cancelLeave(applicationId, actor) {
   return repo.cancelApplication({ applicationId, actor });
 }
 
+/** Admin bulk delete. Runs one transaction per application so a failure on
+ *  one row does not block the rest; returns which ids succeeded. */
+export async function deleteApplications(ids, actor) {
+  const deleted = [];
+  const failed = [];
+  for (const id of ids) {
+    try {
+      await repo.deleteApplication({ applicationId: id, actor });
+      deleted.push(id);
+    } catch (e) {
+      failed.push({ id, message: e.message || "Could not delete" });
+    }
+  }
+  return { deleted, failed };
+}
+
 export async function addDocument(applicationId, doc, actor) {
   return repo.addDocument({ applicationId, doc, actor });
 }

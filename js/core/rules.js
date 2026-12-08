@@ -16,6 +16,13 @@ export const TRANSITIONS = {
 };
 
 const CANCELLABLE = new Set(["DRAFT", "PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL"]);
+/** Which balance figures a deleted application still holds. Pending holds
+ *  start at submission; APPROVED days sit in used; rejected/cancelled rows
+ *  already released their hold, and legacy DRAFT rows never held one. */
+const HOLDS_PENDING = new Set(["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL"]);
+export function deletionBalanceEffect(status) {
+  return { releasePending: HOLDS_PENDING.has(status), returnUsed: status === "APPROVED" };
+}
 
 export function canTransition(from, to) {
   return (TRANSITIONS[from] || []).includes(to);
