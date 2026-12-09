@@ -354,6 +354,16 @@ const out = await run(async () => {
     const empBal = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
     t("employee hold recorded in own balance", empBal.pending === 1);
     await auth.signOut();
+    // Supervisors give points to employees (monthly accrual still applies), never to themselves.
+    await auth.signIn(sup2Email, "Sup23456");
+    const sup2Acts = { uid: sup2.uid, name: "Sup Two", role: "supervisor" };
+    await balances.adjust(empUid, LEAVE_TYPE_CODE, 1.5, "E2E supervisor credit", sup2Acts, "adjust");
+    const empBal2 = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
+    t("supervisor can give an employee points", (empBal2.bonus || 0) === (empBal.bonus || 0) + 1.5, JSON.stringify(empBal2));
+    let selfCredit = false;
+    try { await balances.adjust(sup2.uid, LEAVE_TYPE_CODE, 5, "self", sup2Acts, "adjust"); } catch { selfCredit = true; }
+    t("supervisor cannot give themselves points (rules)", selfCredit);
+    await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
     await leaveTypes.removeLeaveType(qaEmpType, admin).catch(() => {});
     const logs = await repo.list("auditLogs", { limit: 100 });

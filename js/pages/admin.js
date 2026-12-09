@@ -55,6 +55,7 @@ const SECTIONS = [
 ];
 
 let section = "dash";
+let reviewBadge = 0;
 // Race guard: a still-running render from an older go() must never write into
 // the shared #view after a newer navigation started.
 let navSeq = 0;
@@ -72,7 +73,7 @@ function renderSide() {
   qs("#side-nav").innerHTML = visibleSections().map(([k, label, , g = ""]) => {
     const head = g !== group ? `<p class="side-group">${esc(g)}</p>` : "";
     group = g;
-    return `${head}<button class="side-link ${section === k ? "on" : ""}" data-sec="${k}">${esc(label)}</button>`;
+    return `${head}<button class="side-link ${section === k ? "on" : ""}" data-sec="${k}"><span>${esc(label)}</span>${k === "review" && reviewBadge ? `<span class="side-count">${reviewBadge}</span>` : ""}</button>`;
   }).join("");
   qsa("#side-nav .side-link").forEach((b) => (b.onclick = () => {
     qs("#sidebar").classList.remove("open");
@@ -1053,14 +1054,44 @@ async function vSystem() {
   };
 }
 
-// Pop-up when a new application reaches a stage this reviewer can act on.
+// Reviewers get a badge and a chime when a new application reaches their queue.
+let audioCtx = null;
+function armSound() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  audioCtx = audioCtx || new Ctx();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+}
+["pointerdown", "keydown"].forEach((ev) => document.addEventListener(ev, armSound, { once: true, passive: true }));
+function chime() {
+  if (!audioCtx || audioCtx.state !== "running") return;
+  const t = audioCtx.currentTime;
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.3, t + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+  gain.connect(audioCtx.destination);
+  [880, 1175].forEach((hz, i) => {
+    const osc = audioCtx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = hz;
+    osc.connect(gain);
+    osc.start(t + i * 0.12);
+    osc.stop(t + 0.4);
+  });
+}
+
 function watchQueue() {
   let seen = null;
   try {
     repo.subscribe("leaveApplications", { where: [["status", "in", ["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL"]]], limit: 200 }, (rows) => {
       const mine = rows.filter((a) => a.uid !== user.uid && reviewActionsFor(user.role, a.status).length);
-      if (seen) mine.filter((a) => !seen.has(`${a.id}:${a.status}`)).forEach((a) =>
-        toast(`🔔 New for your review: ${a.employeeName || "An employee"} — ${a.leaveTypeName || a.leaveTypeCode || "leave"}`, "info"));
+      // Count only what this reviewer can act on now, not their own or another stage's.
+      if (mine.length !== reviewBadge) { reviewBadge = mine.length; renderSide(); }
+      if (seen) mine.filter((a) => !seen.has(`${a.id}:${a.status}`)).forEach((a) => {
+        chime();
+        toast(`🔔 New for your review: ${a.employeeName || "An employee"} — ${a.leaveTypeName || a.leaveTypeCode || "leave"}`, "info");
+      });
       seen = new Set(mine.map((a) => `${a.id}:${a.status}`));
     });
   } catch (e) { console.error(e); }

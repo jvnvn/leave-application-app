@@ -31,7 +31,12 @@ service cloud.firestore {
         && request.resource.data.pending >= 0
         && resource.data.get('earned', null) == request.resource.data.get('earned', null)
         && (isHr(role)
-          || (isReviewer(role) && request.resource.data.get('bonus', 0) == resource.data.get('bonus', 0))
+          || (isReviewer(role)
+            && (request.resource.data.get('bonus', 0) == resource.data.get('bonus', 0)
+              // Reviewers give points to others, never to themselves.
+              || (resource.data.uid != myUid()
+                && request.resource.data.used == resource.data.used
+                && request.resource.data.pending == resource.data.pending)))
           || (mine
             && request.resource.data.get('bonus', 0) == resource.data.get('bonus', 0)
             && request.resource.data.used == resource.data.used));

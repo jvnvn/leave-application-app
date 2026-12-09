@@ -13,6 +13,7 @@
   cursor: pointer; margin-bottom: 2px; min-height: 44px;
 }
 .side-link.on, .side-link:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.side-count { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 800; text-align: center; }
 .admin-main { flex: 1; min-width: 0; padding: 20px; max-width: 1200px; }
 .topbar { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
 .topbar h1 { font-size: var(--fs-xl); margin: 0; }

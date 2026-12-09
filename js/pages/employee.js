@@ -517,12 +517,27 @@ async function renderProfile() {
   qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
 }
 
-// live notification badge + pop-up for notices that arrive while the app is open
+// Live notification badge + a one-time popup for each approved leave, even
+// when the approval landed while the app was closed.
+const POPPED_KEY = `lms.poppedNotifs.${user.uid}`;
+const poppedIds = () => { try { return new Set(JSON.parse(localStorage.getItem(POPPED_KEY) || "[]")); } catch { return new Set(); } };
 try {
   let seen = null;
+  const popped = poppedIds();
   subscribeMyNotifications(user.uid, (rows) => {
     notifCache = rows;
-    if (seen) rows.filter((n) => !n.read && !seen.has(n.id)).forEach((n) => toast(`🔔 ${n.title}${n.body ? " — " + n.body : ""}`, "info"));
+    const fresh = rows.filter((n) => !n.read && !popped.has(n.id));
+    const approved = fresh.find((n) => n.title === "Leave approved");
+    if (approved) {
+      popped.add(approved.id);
+      try { localStorage.setItem(POPPED_KEY, JSON.stringify([...popped].slice(-100))); } catch { /* ignore */ }
+      openModal(`<h3>✅ Leave approved</h3>
+        <p class="ow" style="font-size:15px">${esc(approved.body || "Your leave request has been approved.")}</p>
+        <p style="font-size:12px;color:var(--muted)">${esc(displayDateTime(approved.createdAt))}</p>
+        <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn btn-primary" id="notif-ok">OK</button></div>`);
+      qs("#notif-ok").onclick = () => closeOverlays();
+    }
+    if (seen) fresh.filter((n) => n.id !== (approved && approved.id)).forEach((n) => toast(`🔔 ${n.title}${n.body ? " — " + n.body : ""}`, "info"));
     seen = new Set(rows.map((n) => n.id));
     renderNav(rows.filter((n) => !n.read).length);
   });
