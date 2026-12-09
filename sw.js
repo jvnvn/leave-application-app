@@ -14,6 +14,16 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// Push from the Cloudflare sender (push-worker/): show it even when the app
+// is closed. The tag is the notification id, so the in-app copy replaces it.
+self.addEventListener("push", (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data ? event.data.text() : "" }; }
+  event.waitUntil(self.registration.showNotification(d.title || "Aurora Leave", {
+    body: d.body || "", icon: "icons/icon-192.png", tag: d.tag || undefined, data: { url: "employee.html" },
+  }));
+});
+
 // Tapping a phone notification opens (or brings back) the employee app.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

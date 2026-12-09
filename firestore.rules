@@ -266,6 +266,20 @@ service cloud.firestore {
       allow delete: if signedIn() && isHr(myRole());
     }
 
+    // Phone push subscription, one per employee (latest phone). Reviewers
+    // read it only through the push sender, which acts with their own token.
+    match /pushSubs/{uid} {
+      allow get: if signedIn() && (uid == myUid() || isReviewer(myRole()));
+      allow list: if false;
+      allow create, update: if signedIn() && uid == myUid()
+        && request.resource.data.keys().hasOnly(['endpoint', 'p256dh', 'auth', 'updatedAt'])
+        && request.resource.data.endpoint is string && request.resource.data.endpoint.matches('https://.+')
+        && request.resource.data.endpoint.size() < 1000
+        && request.resource.data.p256dh is string && request.resource.data.p256dh.size() < 200
+        && request.resource.data.auth is string && request.resource.data.auth.size() < 100;
+      allow delete: if signedIn() && uid == myUid();
+    }
+
     match /fileBlobs/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/fileBlobs/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());

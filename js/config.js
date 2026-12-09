@@ -28,6 +28,12 @@ export const APP_CONFIG = {
     serviceId: "service_c12gp18", // Email Services → service ID (service_xxxx)
     templateId: "template_e8tdk78", // Email Templates → template ID (template_xxxx)
   },
+  // Phone push while the app is closed: a free Cloudflare Worker sends Web
+  // Push (source in push-worker/). The VAPID public key is meant to be public.
+  push: {
+    url: "https://aurora-leave-push.jakearimbuyutan.workers.dev/notify",
+    vapidPublicKey: "BCiS8GSBXDI3v2Z3qwhZQAO0nxR6q5eRNxop3R8A8DFXreP1GDMl1Z55fqUHkuJLU-3h06ICjZAUfxBmLysIrtM",
+  },
   // ?emulator=1|0 connects/disconnects the Firestore/Auth adapters to local
   // emulators. Resolved (and persisted for the tab) below from the URL.
   emulator: {

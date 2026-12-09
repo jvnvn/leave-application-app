@@ -1,0 +1,11 @@
+name = "aurora-leave-push"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "leaveapplication-d9556"
+ALLOWED_ORIGINS = "https://jvnvn.github.io,http://127.0.0.1:8000"
+VAPID_SUBJECT = "https://jvnvn.github.io/leave-application-app/"
+VAPID_PUBLIC_KEY = "BCiS8GSBXDI3v2Z3qwhZQAO0nxR6q5eRNxop3R8A8DFXreP1GDMl1Z55fqUHkuJLU-3h06ICjZAUfxBmLysIrtM"
+# VAPID_PRIVATE_KEY is a secret: npx wrangler secret put VAPID_PRIVATE_KEY

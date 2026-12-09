@@ -14,6 +14,7 @@ import { myBalances } from "../services/balances.js";
 import { holidayDates, listHolidays } from "../services/holidays.js";
 import { myNotifications, markRead, markAllRead, subscribeMyNotifications } from "../services/notifications.js";
 import { getSettings } from "../services/settings.js";
+import { savePushSubscription } from "../services/push.js";
 import { upload, getUrl, storagePath } from "../services/files.js";
 import { leaveBalanceCard, requestCard, skeletonList, emptyState, errorState, openSheet, openModal, closeOverlays, avatarHtml, timelineHtml, statusPill, xIcon } from "../ui/components.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
@@ -548,11 +549,15 @@ async function phoneNotify(n) {
 async function askPhoneNotify() {
   if (!canPhoneNotify()) { toast("This phone or browser does not support notifications", "error"); return; }
   const r = await Notification.requestPermission();
+  if (r === "granted") savePushSubscription(user.uid);
   toast(r === "granted" ? "Phone notifications are on" : "Notifications are blocked. Turn them on in the phone settings for Aurora Leave.", r === "granted" ? "success" : "error");
   qsa("[data-notif-on]").forEach((b) => { b.hidden = Notification.permission !== "default"; });
 }
 const notifOnBtn = () => canPhoneNotify() && Notification.permission === "default"
   ? `<button class="btn btn-ghost btn-sm" data-notif-on>🔔 Turn on phone notifications</button>` : "";
+
+// Keep this phone's push subscription fresh (it can change or expire).
+savePushSubscription(user.uid);
 
 // Live badge + a one-time pop-up (in the app and on the phone) for approved
 // and rejected leave and for points received, even when it happened while

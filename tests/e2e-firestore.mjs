@@ -359,7 +359,8 @@ const out = await run(async () => {
     // Supervisors give points to employees (monthly accrual still applies), never to themselves.
     await auth.signIn(sup2Email, "Sup23456");
     const sup2Acts = { uid: sup2.uid, name: "Sup Two", role: "supervisor" };
-    await balances.adjust(empUid, LEAVE_TYPE_CODE, 1.5, "E2E supervisor credit", sup2Acts, "adjust");
+    const adj = await balances.adjust(empUid, LEAVE_TYPE_CODE, 1.5, "E2E supervisor credit", sup2Acts, "adjust");
+    t("giving points returns the notice id for the phone push", !!(adj && adj.notificationId));
     const empBal2 = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
     t("supervisor can give an employee points", (empBal2.bonus || 0) === (empBal.bonus || 0) + 1.5, JSON.stringify(empBal2));
     const ptsNote = (await repo.list("notifications", { where: [["uid", "==", empUid]], limit: 100 })).find((n) => n.title === "Points received" && n.type === "points");
@@ -403,6 +404,12 @@ const out = await run(async () => {
     await auth.signOut();
     const suIn = await auth.signIn(suName.toUpperCase(), "Signup123");
     t("approved sign-up signs in with username (any case)", suIn.role === "employee" && suIn.name === "Ana Signup", suIn.role);
+    const subDoc = { endpoint: "https://fcm.googleapis.com/fcm/send/e2e", p256dh: "BKey", auth: "auth1", updatedAt: new Date().toISOString() };
+    let ownSub = true, otherSub = false, badSub = false;
+    try { await repo.create("pushSubs", subDoc, su.uid); } catch { ownSub = false; }
+    try { await repo.create("pushSubs", subDoc, empUid); } catch { otherSub = true; }
+    try { await repo.create("pushSubs", { ...subDoc, endpoint: "http://evil.test/x" }, su.uid); } catch { badSub = true; }
+    t("push subscription: own saves, others' and non-https refused (rules)", ownSub && otherSub && badSub, JSON.stringify({ ownSub, otherSub, badSub }));
     const suBal = await repo.get("leaveBalances", `${su.uid}_${LEAVE_TYPE_CODE}`);
     t("approved sign-up has a Leave Balance", !!suBal && suBal.used === 0);
     await auth.signOut();
@@ -411,6 +418,8 @@ const out = await run(async () => {
     t("rejected sign-up sees the reason", /did not approve.*not clear/.test(rejMsg), rejMsg);
 
     await auth.signIn("admin@example.com", "Admin123!");
+    const subAsHr = await repo.get("pushSubs", su.uid).catch(() => null);
+    t("push subscription readable by reviewers (for the sender)", !!subAsHr && subAsHr.endpoint === "https://fcm.googleapis.com/fcm/send/e2e");
     await leaveTypes.removeLeaveType(qaEmpType, admin).catch(() => {});
     const logs = await repo.list("auditLogs", { limit: 100 });
     const acts = new Set(logs.map((l) => l.action));

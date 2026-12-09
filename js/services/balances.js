@@ -1,6 +1,7 @@
 import { repo } from "../data/repository.js";
 import { accruedPoints, balancePoints, remaining } from "../core/rules.js";
 import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME } from "../core/constants.js";
+import { sendPush } from "./push.js";
 import { todayISO } from "../core/dates.js";
 
 const blank = (uid) => ({ uid, leaveTypeCode: LEAVE_TYPE_CODE, used: 0, pending: 0, bonus: 0 });
@@ -48,7 +49,9 @@ export async function balanceFor(uid, leaveTypeCode = LEAVE_TYPE_CODE) {
 }
 
 export async function adjust(uid, leaveTypeCode, delta, reason, actor, type) {
-  return repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor, type });
+  const r = await repo.adjustBalance({ uid, leaveTypeCode, delta, reason, actor, type });
+  sendPush(r && r.notificationId);
+  return r;
 }
 
 export async function transactions(uid, leaveTypeCode, limit = 100) {

@@ -1,0 +1,7 @@
+{
+  "name": "aurora-leave-push",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "test": "node test.mjs" },
+  "dependencies": { "@block65/webcrypto-web-push": "2.0.0" }
+}

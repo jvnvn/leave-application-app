@@ -312,9 +312,10 @@ export const firestoreAdapter = {
         : action === "APPROVED"
           ? { title: "Leave approved", body: "Your leave request has been approved" }
           : { title: "Leave rejected", body: comment || "Your leave request was rejected" };
-      tx.set(fsMod.doc(fsMod.collection(db, "notifications")), { uid: app.uid, ...notice, type: "leave", read: false, createdAt: new Date() });
+      const nRef = fsMod.doc(fsMod.collection(db, "notifications"));
+      tx.set(nRef, { uid: app.uid, ...notice, type: "leave", read: false, createdAt: new Date() });
       tx.set(fsMod.doc(fsMod.collection(db, "auditLogs")), { actorUid: actor.uid, action: "application_" + action.toLowerCase(), entity: "leave_application", entityId: applicationId, createdAt: new Date() });
-      return { ok: true };
+      return { ok: true, notificationId: nRef.id };
     });
   },
 
@@ -427,13 +428,16 @@ export const firestoreAdapter = {
       if (bal.earned !== undefined) nextBal.earned = bal.earned || 0;
       tx.set(fsMod.doc(db, "leaveBalances", bId), nextBal);
       tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid, leaveTypeCode, type, days: delta, reason, actorUid: actor.uid, createdAt: new Date() });
+      let notificationId = "";
       if (delta > 0) {
-        tx.set(fsMod.doc(fsMod.collection(db, "notifications")), {
+        const nRef = fsMod.doc(fsMod.collection(db, "notifications"));
+        notificationId = nRef.id;
+        tx.set(nRef, {
           uid, title: "Points received", type: "points", read: false, createdAt: new Date(),
           body: `+${delta} point${delta === 1 ? "" : "s"} added to your Leave Balance${reason ? ` (${reason.trim()})` : ""}`,
         });
       }
-      return { ok: true };
+      return { ok: true, notificationId };
     });
   },
 

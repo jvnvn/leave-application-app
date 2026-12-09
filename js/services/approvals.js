@@ -1,7 +1,10 @@
 import { repo } from "../data/repository.js";
+import { sendPush } from "./push.js";
 
 export async function review(applicationId, action, actor, comment = "", options = {}) {
-  return repo.reviewApplication({ applicationId, action, actor, comment, ...options });
+  const r = await repo.reviewApplication({ applicationId, action, actor, comment, ...options });
+  if (action === "APPROVED" || action === "REJECTED") sendPush(r && r.notificationId);
+  return r;
 }
 
 export async function pendingQueue(limit = 200) {
