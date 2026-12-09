@@ -67,8 +67,10 @@ function signInErrorMessage(err) {
 export async function loginEmail(id) {
   const v = String(id || "").trim();
   if (v.includes("@")) return v;
-  if (isUsername(v)) return usernameEmail(v);
-  if (!isPhoneNumber(v)) throw new Error("Enter your email, username, or mobile number like 09171234567.");
+  if (!isPhoneNumber(v)) {
+    if (isUsername(v)) return usernameEmail(v);
+    throw new Error("Enter your email, username, or mobile number like 09171234567.");
+  }
   const link = await repo.get("phoneLogins", normalizePhone(v)).catch(() => null);
   // Old invites could store a mobile number in the email field; that link
   // can never sign in, so treat it as an unknown number.
@@ -200,7 +202,7 @@ export async function createUser(data, actor) {
  *  account cannot use the app before then. */
 export async function requestAccount({ username, password, confirm, name, idNumber, sex = "", phone = "", idPhoto }) {
   const u = String(username || "").trim().toLowerCase();
-  if (!isUsername(u)) throw new Error("Username: 4-30 characters, start with a letter, then letters, numbers, dot or underscore.");
+  if (!isUsername(u)) throw new Error("Username: 4-30 letters, numbers, dot or underscore, starting with a letter or number. It cannot be only a phone number.");
   if (String(password || "").length < 8) throw new Error("Password must have at least 8 characters.");
   if (password !== confirm) throw new Error("Passwords do not match.");
   if (!isPersonName(name)) throw new Error("Enter your full name (letters only).");

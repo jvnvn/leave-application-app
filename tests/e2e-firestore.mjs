@@ -372,7 +372,7 @@ const out = await run(async () => {
     // Self sign-up: request, wait for HR, approve or reject.
     const fbc = await (await import("/js/data/firebase-app.js")).firebaseCtx();
     const bigPhoto = "data:image/jpeg;base64," + "A".repeat(600000);
-    const suName = `ana${RUN}`, suBad = `bad${RUN}`;
+    const suName = `${RUN}ana`, suBad = `bad${RUN}`; // suName starts with digits
     const suReq = { username: suName, password: "Signup123", confirm: "Signup123", name: "Ana Signup", idNumber: "ID-77", sex: "female", phone: "09170001111", idPhoto: bigPhoto };
     const su = await auth.requestAccount(suReq);
     t("sign-up request sent (600 KB photo)", su.username === suName);

@@ -92,8 +92,10 @@ const base = {
   emergencyPhone: "09171234567", leaveType: { code: LEAVE_TYPE_CODE }, today: "2026-11-29", holidays: ["2026-12-08"],
 };
 t("valid future dates pass", () => assert.deepEqual(validateApplication(base), []));
-t("usernames: start with a letter, 4-30 chars, never a phone number", () => {
+t("usernames: start with a letter or number, 4-30 chars, never a phone number", () => {
   assert.ok(rules.isUsername("juan.delacruz") && rules.isUsername("Ana_01"));
+  assert.ok(rules.isUsername("2024juan") && rules.isUsername("123456") && rules.isUsername("09.juan"));
+  assert.ok(!rules.isUsername("1234567") && !rules.isUsername("639171234567") && !rules.isUsername("_juan"));
   assert.ok(!rules.isUsername("09171234567") && !rules.isUsername("abc") && !rules.isUsername("juan dela") && !rules.isUsername("a@b.co"));
   assert.equal(rules.usernameEmail(" Ana_01 "), "ana_01@users.aurora-leave.invalid");
   assert.ok(rules.isUsernameEmail("ana_01@users.aurora-leave.invalid") && !rules.isUsernameEmail("ana@gmail.com"));

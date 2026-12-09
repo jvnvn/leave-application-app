@@ -268,12 +268,13 @@ export function normalizePhone(s) {
   return d;
 }
 /** Self-made sign-in names: 4-30 characters, lowercase letters, digits, dot
- *  or underscore, starting with a letter (so one never looks like a mobile
- *  number). Firebase Auth needs an email, so a username signs in with a
+ *  or underscore, starting with a letter or digit. A name that reads as a
+ *  mobile number (7-15 digits) is refused, since sign-in treats it as one. Firebase Auth needs an email, so a username signs in with a
  *  stand-in address on the reserved .invalid domain, which can never receive mail. */
 export const USERNAME_DOMAIN = "users.aurora-leave.invalid";
 export function isUsername(s) {
-  return /^[a-z][a-z0-9._]{3,29}$/.test(String(s || "").trim().toLowerCase());
+  const v = String(s || "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._]{3,29}$/.test(v) && !isPhoneNumber(v);
 }
 export function usernameEmail(s) {
   return `${String(s || "").trim().toLowerCase()}@${USERNAME_DOMAIN}`;
