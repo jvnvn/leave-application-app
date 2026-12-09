@@ -280,11 +280,11 @@ function renderWizard() {
     };
     const { days, lt, errs, valid } = currentValidation();
     const today = todayISO();
-    const minDate = today;
+    const minDate = `${+today.slice(0, 4) - 1}${today.slice(4)}`;
     const maxDate = `${+today.slice(0, 4) + 1}${today.slice(4)}`;
-    const leftAfter = Math.round(((bal.remaining || 0) - days) * 100) / 100;
+    const leftAfter = (n) => Math.round(((bal.remaining || 0) - n) * 100) / 100;
     const reviewHtml = ({ valid: ok, lt: type, errs: problems, days: n }) => ok
-      ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(kindName(state.leaveKind))}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} day${n === 1 ? "" : "s"})</dd><dt>Points used</dt><dd>${n}</dd><dt>Balance after</dt><dd><b>${leftAfter}</b> of ${bal.earned || 0}</dd></dl></div>`
+      ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(kindName(state.leaveKind))}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} day${n === 1 ? "" : "s"})</dd><dt>Points used</dt><dd>${n}</dd><dt>Balance after</dt><dd><b>${leftAfter(n)}</b> points left</dd></dl></div>`
       : `<div class="card" style="padding:16px"><ul style="margin:0;padding-left:18px;color:var(--muted);font-size:14px">${(n <= 0 && state.startDate && state.endDate ? ["Selected range has 0 working days"] : problems).map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
     app.innerHTML = `
     <div class="wiz-head"><button class="icon-btn" id="wiz-back" aria-label="Back">←</button>
@@ -315,9 +315,12 @@ function renderWizard() {
     <div class="emp-sec"><p class="sec-label">5. Detail reason and cover details</p>
       <textarea class="field ow" id="reason" aria-label="Reason for leave" maxlength="${(settingsCache && settingsCache.charLimit) || 500}">${esc(state.reason)}</textarea>
       <p style="font-size:12px;color:var(--muted)">Min 8 characters • Written: <span id="reason-count">${(state.reason || "").length}</span> letters</p></div>
-    <div class="emp-sec"><p class="sec-label">6. Supporting documents ${lt && lt.requiresDoc ? "(required)" : ""}</p><div class="card" style="padding:16px">
+    <div class="emp-sec"><p class="sec-label">6. Supporting documents ${lt && lt.requiresDoc ? "(required)" : "(optional)"}</p><div class="card" style="padding:16px">
       <p style="font-size:12px;color:var(--muted);margin:0 0 8px">PDF, JPG or PNG · max 700 KB each</p>
-      <input type="file" id="doc-input" aria-label="Supporting documents" accept=".pdf,.jpg,.jpeg,.png" style="width:100%">
+      <label class="btn btn-ghost btn-sm file-btn">
+        <input type="file" id="doc-input" class="file-input" accept=".pdf,.jpg,.jpeg,.png">
+        ${(state.documents || []).length ? "Attach another file" : "Attach file"} <span style="font-weight:500;color:var(--muted)">(optional)</span>
+      </label>
       <p id="doc-err" style="display:none;color:var(--danger);font-size:13px"></p>
       <p id="doc-busy" style="display:none;color:var(--indigo);font-size:13px">Uploading…</p>
       ${(state.documents || []).map((d, i) => `<div class="doc-row"><span class="ow" style="flex:1">${esc(d.fileName)}</span><button class="icon-btn danger" data-rmdoc="${i}" aria-label="Remove">${xIcon()}</button></div>`).join("")}

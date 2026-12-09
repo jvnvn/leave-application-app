@@ -91,8 +91,9 @@ const base = {
   emergencyPhone: "09171234567", leaveType: { code: LEAVE_TYPE_CODE }, today: "2026-11-29", holidays: ["2026-12-08"],
 };
 t("valid future dates pass", () => assert.deepEqual(validateApplication(base), []));
-t("past start is refused for every type", () => {
-  assert.ok(validateApplication({ ...base, startDate: "2026-11-24" }).includes("Start date cannot be in the past"));
+t("past leave can be logged, up to one year back", () => {
+  assert.deepEqual(validateApplication({ ...base, startDate: "2026-11-24", endDate: "2026-11-25" }), []);
+  assert.ok(validateApplication({ ...base, startDate: "2025-11-27", endDate: "2025-11-27" }).includes("Dates must be within one year from today"));
 });
 t("weekend, holiday and far-off dates are refused", () => {
   assert.ok(validateApplication({ ...base, startDate: "2026-12-05", endDate: "2026-12-07" }).includes("Start date falls on a weekend or holiday"));

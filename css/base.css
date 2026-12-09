@@ -157,3 +157,8 @@ table.data th { font-size: var(--fs-xs); text-transform: uppercase; letter-spaci
 .app-footer { text-align: center; color: var(--muted); font-size: 12px; padding: 16px 12px; border-top: 1px solid var(--line); margin-top: 24px; }
 .emp-col .emp-body { padding-bottom: 0; }
 .emp-col .app-footer { margin-bottom: calc(96px + env(safe-area-inset-bottom)); }
+
+/* File picker shown as an app button; the real input stays keyboard-focusable. */
+.file-btn { position: relative; cursor: pointer; }
+.file-btn:focus-within { outline: 2px solid var(--indigo); outline-offset: 2px; }
+.file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }

@@ -291,9 +291,9 @@ export function validateApplication(draft) {
   if (!draft.startDate || !draft.endDate) errs.push("Start and end dates required");
   else if (draft.endDate < draft.startDate) errs.push("End date cannot be before start date");
   else if (draft.today) {
-    if (draft.startDate < draft.today) errs.push("Start date cannot be in the past");
+    // Past leave may be logged, up to one year back (same window as ahead).
     const [y, m, d] = draft.today.split("-");
-    if (draft.endDate > `${+y + 1}-${m}-${d}`) errs.push("Dates must be within one year from today");
+    if (draft.startDate < `${+y - 1}-${m}-${d}` || draft.endDate > `${+y + 1}-${m}-${d}`) errs.push("Dates must be within one year from today");
     const off = (iso) => { const w = dayOfWeek(iso); return w === 0 || w === 6 || (draft.holidays || []).includes(iso); };
     if (off(draft.startDate)) errs.push("Start date falls on a weekend or holiday");
     if (off(draft.endDate)) errs.push("End date falls on a weekend or holiday");
