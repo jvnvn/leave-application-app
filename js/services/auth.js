@@ -4,7 +4,7 @@
  * against live Auth. */
 import { repo } from "../data/repository.js";
 import { firebaseCtx } from "../data/firebase-app.js";
-import { inviteStatus, isPhoneNumber, normalizePhone, isEmailAddress } from "../core/rules.js";
+import { inviteStatus, isPhoneNumber, normalizePhone, isEmailAddress, isPersonName, isUsername, usernameEmail, isUsernameEmail } from "../core/rules.js";
 import { LEAVE_TYPE_CODE } from "../core/constants.js";
 
 const SESSION_KEY = "lms.v1.session";
@@ -49,7 +49,7 @@ function signInErrorMessage(err) {
     case "auth/invalid-login-credentials":
     case "auth/wrong-password":
     case "auth/user-not-found":
-      return "Incorrect email or password.";
+      return "Incorrect sign-in name or password.";
     case "auth/invalid-email":
       return "Enter a valid email address.";
     case "auth/too-many-requests":
@@ -67,7 +67,8 @@ function signInErrorMessage(err) {
 export async function loginEmail(id) {
   const v = String(id || "").trim();
   if (v.includes("@")) return v;
-  if (!isPhoneNumber(v)) throw new Error("Enter your email or your mobile number, like 09171234567.");
+  if (isUsername(v)) return usernameEmail(v);
+  if (!isPhoneNumber(v)) throw new Error("Enter your email, username, or mobile number like 09171234567.");
   const link = await repo.get("phoneLogins", normalizePhone(v)).catch(() => null);
   // Old invites could store a mobile number in the email field; that link
   // can never sign in, so treat it as an unknown number.
@@ -86,7 +87,11 @@ export async function signIn(idOrEmail, password) {
   }
   const profile = await repo.get("users", cred.user.uid);
   if (!profile) {
+    // A self-made account waits for HR before it gets a profile.
+    const req = await repo.get("accountRequests", cred.user.uid).catch(() => null);
     await mod.signOut(auth);
+    if (req && req.status === "pending") throw new Error("Your account is waiting for HR approval. Try again after HR approves it.");
+    if (req && req.status === "rejected") throw new Error(`HR did not approve this account${req.rejectReason ? `: ${req.rejectReason}` : "."} Ask HR for help.`);
     throw new Error("No employee profile for this login — ask HR to invite you.");
   }
   if (profile.status !== "active") {
@@ -190,11 +195,78 @@ export async function createUser(data, actor) {
   return created;
 }
 
+/** Self sign-up: makes the Firebase Auth login and a pending request that
+ *  HR approves or rejects. No profile exists until HR approves, so the
+ *  account cannot use the app before then. */
+export async function requestAccount({ username, password, confirm, name, idNumber, sex = "", phone = "", idPhoto }) {
+  const u = String(username || "").trim().toLowerCase();
+  if (!isUsername(u)) throw new Error("Username: 4-30 characters, start with a letter, then letters, numbers, dot or underscore.");
+  if (String(password || "").length < 8) throw new Error("Password must have at least 8 characters.");
+  if (password !== confirm) throw new Error("Passwords do not match.");
+  if (!isPersonName(name)) throw new Error("Enter your full name (letters only).");
+  const idNo = String(idNumber || "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9 -]{0,29}$/.test(idNo)) throw new Error("Enter your ID number (letters, numbers and dashes only).");
+  if (phone && !isPhoneNumber(phone)) throw new Error("Mobile number looks wrong, use 09171234567.");
+  if (!idPhoto || !String(idPhoto).startsWith("data:image/")) throw new Error("Add a photo of your ID.");
+  const email = usernameEmail(u);
+  const { auth, mod } = await firebaseAuth();
+  let cred;
+  try {
+    cred = await mod.createUserWithEmailAndPassword(auth, email, password);
+  } catch (e) {
+    if (e && e.code === "auth/email-already-in-use") throw new Error("That username is taken. Choose another one.");
+    if (e && e.code === "auth/weak-password") throw new Error("Password is too weak. Use at least 8 characters.");
+    throw new Error(signInErrorMessage(e));
+  }
+  try {
+    await repo.create("accountRequests", {
+      username: u, email, name: String(name).trim(), idNumber: idNo, sex, phone: phone ? normalizePhone(phone) : "",
+      idPhoto, status: "pending", createdAt: new Date().toISOString(),
+    }, cred.user.uid);
+  } catch (e) {
+    try { await cred.user.delete(); } catch { /* HR can remove the empty login */ }
+    throw new Error(`Could not send the request (${e.message || e}). Try again.`);
+  }
+  await mod.signOut(auth);
+  setLocalSession(null);
+  return { uid: cred.user.uid, username: u };
+}
+
+/** HR decision on a sign-up request. Approve makes the employee profile and
+ *  an empty Leave Balance, so the person can sign in right away. */
+export async function decideAccountRequest(uid, approve, actor, { reason = "", department = "", position = "" } = {}) {
+  const req = await repo.get("accountRequests", uid);
+  if (!req || req.status !== "pending") throw new Error("This request was already handled.");
+  const stamp = { reviewedBy: actor.uid, reviewedByName: actor.name || actor.email || "", reviewedAt: new Date().toISOString() };
+  if (!approve) {
+    await repo.update("accountRequests", uid, { status: "rejected", rejectReason: String(reason || "").trim().slice(0, 200), ...stamp });
+  } else {
+    await repo.update("accountRequests", uid, { status: "approved", ...stamp });
+    try {
+      await repo.create("users", {
+        email: req.email, username: req.username, name: req.name, employeeNo: req.idNumber, sex: req.sex || "",
+        phone: req.phone || "", department, position, role: "employee", status: "active",
+        dateHired: new Date().toISOString().slice(0, 10), createdAt: new Date().toISOString(),
+      }, uid);
+    } catch (e) {
+      await repo.update("accountRequests", uid, { status: "pending" }).catch(() => {});
+      throw e;
+    }
+    await repo.create("leaveBalances", { uid, leaveTypeCode: LEAVE_TYPE_CODE, used: 0, pending: 0, bonus: 0 }, `${uid}_${LEAVE_TYPE_CODE}`).catch(() => {});
+  }
+  await repo.create("auditLogs", {
+    actorUid: actor.uid, actorEmail: actor.email || "", action: approve ? "account_approved" : "account_rejected",
+    entity: "user", entityId: uid, description: `${approve ? "Approved" : "Rejected"} sign-up of ${req.name} (${req.username})`,
+    meta: {}, createdAt: new Date().toISOString(),
+  }).catch(() => {});
+}
+
 export async function sendPasswordReset(email) {
   // Spark plan, no Functions: Auth's own reset email is the only path.
   // Same answer for unknown emails so accounts can't be enumerated.
   try {
     const address = await loginEmail(email);
+    if (isUsernameEmail(address)) return { ok: true, message: "Accounts made with a username have no email. Ask HR to help you reset the password." };
     const { auth, mod } = await firebaseAuth();
     if (address) await mod.sendPasswordResetEmail(auth, address);
   } catch (err) {
@@ -229,7 +301,7 @@ export async function setPasswordWithInvite(token, newPassword, confirm) {
     try {
       await repo.remove("pendingProfiles", token);
     } catch { /* non-fatal cleanup */ }
-    // The single monthly balance starts empty; 1.5 points accrue every month.
+    // The single monthly balance starts empty; 3 points accrue every month.
     try {
       await repo.create("leaveBalances", { uid, leaveTypeCode: LEAVE_TYPE_CODE, used: 0, pending: 0, bonus: 0 }, `${uid}_${LEAVE_TYPE_CODE}`);
     } catch { /* non-fatal: the first application creates it */ }

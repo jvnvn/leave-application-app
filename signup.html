@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Create account — Leave Management System</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch.png">
+<meta name="theme-color" content="#0F172A">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Aurora Leave">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/employee.css">
+<style>
+.login-wrap { max-width: 420px; margin: 0 auto; padding: 40px 16px; min-height: 100vh; min-height: 100dvh; }
+.id-preview { display: block; max-width: 100%; max-height: 220px; margin: 10px 0 0; border-radius: 12px; border: 1px solid var(--line, #e2e8f0); }
+.hint { font-size: 12px; color: var(--muted); margin: -6px 0 12px; }
+</style>
+</head>
+<body>
+<main class="login-wrap">
+  <p class="sec-label">Leave Management System</p>
+  <h1 style="margin:0 0 8px">Create account</h1>
+  <p style="color:var(--muted);margin:0 0 20px;font-size:14px">HR checks your ID and approves the account. You can sign in after that.</p>
+  <div class="card" style="padding:20px">
+    <div id="su-error" class="state-box" role="alert" aria-live="assertive" style="display:none;color:var(--danger);padding:0 0 12px"></div>
+    <form id="su-form" novalidate>
+      <label class="sec-label" for="su-name">Full name</label>
+      <input class="field ow" id="su-name" type="text" autocomplete="name" maxlength="100" required style="margin-bottom:12px">
+      <label class="sec-label" for="su-user">Username</label>
+      <input class="field ow" id="su-user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="juan.delacruz" required style="margin-bottom:12px">
+      <p class="hint">4-30 characters. Start with a letter; letters, numbers, dot or underscore.</p>
+      <label class="sec-label" for="su-pass">Password</label>
+      <input class="field" id="su-pass" type="password" autocomplete="new-password" minlength="8" required style="margin-bottom:12px">
+      <label class="sec-label" for="su-pass2">Confirm password</label>
+      <input class="field" id="su-pass2" type="password" autocomplete="new-password" minlength="8" required style="margin-bottom:12px">
+      <label class="sec-label" for="su-id">ID number</label>
+      <input class="field ow" id="su-id" type="text" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="Employee or government ID number" required style="margin-bottom:12px">
+      <label class="sec-label" for="su-sex">Sex</label>
+      <select class="field" id="su-sex" style="margin-bottom:12px"><option value="">Prefer not to say</option><option value="female">Female</option><option value="male">Male</option></select>
+      <label class="sec-label" for="su-phone">Mobile number (optional)</label>
+      <input class="field" id="su-phone" type="tel" inputmode="tel" maxlength="18" placeholder="09171234567" style="margin-bottom:12px">
+      <p class="sec-label" style="margin-bottom:6px">Photo of your ID</p>
+      <label class="btn btn-ghost btn-sm file-btn">
+        <input type="file" id="su-photo" class="file-input" accept="image/*">
+        <span id="su-photo-label">Take or choose a photo</span>
+      </label>
+      <img id="su-preview" class="id-preview" alt="Your ID photo" hidden>
+      <button class="btn btn-primary" id="su-btn" type="submit" style="width:100%;margin-top:18px">Send for approval</button>
+    </form>
+    <p style="text-align:center;margin:14px 0 0"><a class="btn btn-ghost btn-sm" href="login.html">Back to sign in</a></p>
+  </div>
+</main>
+<script type="module" src="js/pages/signup.js"></script>
+<script type="module" src="js/pwa.js"></script>
+</body>
+</html>

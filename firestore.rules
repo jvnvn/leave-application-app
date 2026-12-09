@@ -93,6 +93,13 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/users/$(uid)) || uid == myUid() || isReviewer(myRole()));
       allow list: if signedIn() && isReviewer(myRole());
+      // HR makes the profile of an approved self sign-up: always a plain
+      // employee, on the login the request was made with.
+      allow create: if signedIn() && isHr(myRole())
+        && exists(/databases/$(database)/documents/accountRequests/$(uid))
+        && get(/databases/$(database)/documents/accountRequests/$(uid)).data.status == 'approved'
+        && request.resource.data.email == get(/databases/$(database)/documents/accountRequests/$(uid)).data.email
+        && request.resource.data.role == 'employee';
       allow create: if signedIn() && uid == myUid()
         && request.resource.data.email == myEmail()
         && request.resource.data.role != null
@@ -235,6 +242,28 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['email', 'updatedAt'])
         && request.resource.data.email == resource.data.email;
       allow delete: if signedIn() && isReviewer(myRole());
+    }
+
+    // Self sign-up: the person files a request for their own new login (no
+    // profile yet); only HR reads, approves or rejects it. The applicant can
+    // read their own request to see the decision.
+    match /accountRequests/{uid} {
+      allow get: if signedIn() && (uid == myUid() || isHr(myRole()));
+      allow list: if signedIn() && isHr(myRole());
+      allow create: if signedIn() && uid == myUid()
+        && !exists(/databases/$(database)/documents/users/$(uid))
+        && request.resource.data.keys().hasOnly(['username', 'email', 'name', 'idNumber', 'sex', 'phone', 'idPhoto', 'status', 'createdAt'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email == myEmail()
+        && request.resource.data.username is string && request.resource.data.username.size() <= 30
+        && request.resource.data.name is string && request.resource.data.name.size() > 1 && request.resource.data.name.size() <= 100
+        && request.resource.data.idNumber is string && request.resource.data.idNumber.size() > 0 && request.resource.data.idNumber.size() <= 30
+        && request.resource.data.idPhoto is string && request.resource.data.idPhoto.matches('data:image/.*')
+        && request.resource.data.idPhoto.size() < 800000;
+      allow update: if signedIn() && isHr(myRole())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'rejectReason', 'reviewedBy', 'reviewedByName', 'reviewedAt'])
+        && request.resource.data.status in ['pending', 'approved', 'rejected'];
+      allow delete: if signedIn() && isHr(myRole());
     }
 
     match /fileBlobs/{id} {

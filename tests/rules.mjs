@@ -21,6 +21,7 @@ import {
   earnedPointsFor,
 } from "../js/core/rules.js";
 import { HOLIDAY_KIND_LABELS, LEAVE_TYPE_CODE, ACCRUAL_PER_MONTH, BALANCE_START_MONTH } from "../js/core/constants.js";
+import * as rules from "../js/core/rules.js";
 
 let n = 0;
 const t = (name, fn) => {
@@ -91,6 +92,12 @@ const base = {
   emergencyPhone: "09171234567", leaveType: { code: LEAVE_TYPE_CODE }, today: "2026-11-29", holidays: ["2026-12-08"],
 };
 t("valid future dates pass", () => assert.deepEqual(validateApplication(base), []));
+t("usernames: start with a letter, 4-30 chars, never a phone number", () => {
+  assert.ok(rules.isUsername("juan.delacruz") && rules.isUsername("Ana_01"));
+  assert.ok(!rules.isUsername("09171234567") && !rules.isUsername("abc") && !rules.isUsername("juan dela") && !rules.isUsername("a@b.co"));
+  assert.equal(rules.usernameEmail(" Ana_01 "), "ana_01@users.aurora-leave.invalid");
+  assert.ok(rules.isUsernameEmail("ana_01@users.aurora-leave.invalid") && !rules.isUsernameEmail("ana@gmail.com"));
+});
 t("past leave can be logged, up to one year back", () => {
   assert.deepEqual(validateApplication({ ...base, startDate: "2026-11-24", endDate: "2026-11-25" }), []);
   assert.ok(validateApplication({ ...base, startDate: "2025-11-27", endDate: "2025-11-27" }).includes("Dates must be within one year from today"));
@@ -112,12 +119,12 @@ t("accrual starts at rollout or the hire month, whichever is later", () => {
   assert.equal(accrualStartMonth("2027-01-05"), "2027-01");
   assert.equal(accrualStartMonth(""), BALANCE_START_MONTH);
 });
-t("1.5 points accrue every month from the start month", () => {
-  assert.equal(ACCRUAL_PER_MONTH, 1.5);
+t("3 points accrue every month from the start month", () => {
+  assert.equal(ACCRUAL_PER_MONTH, 3);
   assert.deepEqual(accruedPoints({ dateHired: "2026-12-01", asOf: "2027-02-10" }), {
-    startMonth: "2026-12", months: 3, earned: 4.5, perMonth: 1.5,
+    startMonth: "2026-12", months: 3, earned: 9, perMonth: 3,
   });
-  assert.equal(accruedPoints({ dateHired: "2027-02-01", asOf: "2027-02-20" }).earned, 1.5);
+  assert.equal(accruedPoints({ dateHired: "2027-02-01", asOf: "2027-02-20" }).earned, 3);
   assert.equal(accruedPoints({ dateHired: "2027-05-01", asOf: "2027-04-20" }).earned, 0);
 });
 t("remaining adds the bonus and subtracts used and pending", () => {
@@ -127,11 +134,11 @@ t("remaining adds the bonus and subtracts used and pending", () => {
 t("legacy rows keep their stored credit so old applications can be settled", () => {
   assert.equal(earnedPointsFor("vacation", { earned: 25 }, "2024-01-01", "2026-12-09"), 25);
   assert.equal(earnedPointsFor("sick", { earned: 15 }, "2024-01-01", "2026-12-09"), 15);
-  assert.equal(earnedPointsFor("vacation", {}, "2024-01-01", "2026-12-09"), 1.5);
+  assert.equal(earnedPointsFor("vacation", {}, "2024-01-01", "2026-12-09"), 3);
 });
 t("the single balance always derives its credit from accrual", () => {
-  assert.equal(earnedPointsFor(LEAVE_TYPE_CODE, { earned: 25 }, "", "2026-12-09"), 1.5);
-  assert.equal(earnedPointsFor(LEAVE_TYPE_CODE, { earned: 25 }, "", "2027-02-01"), 4.5);
+  assert.equal(earnedPointsFor(LEAVE_TYPE_CODE, { earned: 25 }, "", "2026-12-09"), 3);
+  assert.equal(earnedPointsFor(LEAVE_TYPE_CODE, { earned: 25 }, "", "2027-02-01"), 9);
 });
 
 t("mobile numbers normalize to one key", () => {

@@ -215,7 +215,7 @@ export function accrualStartMonth(dateHired) {
   return hired && hired > BALANCE_START_MONTH ? hired : BALANCE_START_MONTH;
 }
 
-/** Points earned so far. 1.5 per month, the first month included.
+/** Points earned so far. ACCRUAL_PER_MONTH per month, the first month included.
  *  `asOf` is a "YYYY-MM-DD" date; the month is what matters. */
 export function accruedPoints({ dateHired, asOf } = {}) {
   const startMonth = accrualStartMonth(dateHired);
@@ -230,7 +230,7 @@ export function balancePoints(bal = {}, earned = 0) {
 
 /** Earned points to settle an application against. Legacy vacation/sick/spl
  *  rows keep their stored credit so historical applications can still be
- *  approved or rejected; the single balance derives 1.5 per month instead. */
+ *  approved or rejected; the single balance derives ACCRUAL_PER_MONTH per month instead. */
 export function earnedPointsFor(leaveTypeCode, bal = {}, dateHired = "", asOf = "") {
   if (LEGACY_BALANCE_CODES.includes(leaveTypeCode) && typeof bal.earned === "number") {
     return bal.earned;
@@ -267,6 +267,21 @@ export function normalizePhone(s) {
   if (d.length === 10 && d.startsWith("9")) return "0" + d;
   return d;
 }
+/** Self-made sign-in names: 4-30 characters, lowercase letters, digits, dot
+ *  or underscore, starting with a letter (so one never looks like a mobile
+ *  number). Firebase Auth needs an email, so a username signs in with a
+ *  stand-in address on the reserved .invalid domain, which can never receive mail. */
+export const USERNAME_DOMAIN = "users.aurora-leave.invalid";
+export function isUsername(s) {
+  return /^[a-z][a-z0-9._]{3,29}$/.test(String(s || "").trim().toLowerCase());
+}
+export function usernameEmail(s) {
+  return `${String(s || "").trim().toLowerCase()}@${USERNAME_DOMAIN}`;
+}
+export function isUsernameEmail(email) {
+  return String(email || "").toLowerCase().endsWith(`@${USERNAME_DOMAIN}`);
+}
+
 export function isEmployeeNo(s) {
   return /^\d[\d-]{0,19}$/.test(String(s || "").trim());
 }

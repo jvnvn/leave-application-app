@@ -38,7 +38,7 @@ form.addEventListener("submit", async (e) => {
 qs("#forgot-btn").addEventListener("click", async () => {
   const email = qs("#email").value.trim();
   if (!email) {
-    toast("Enter your email or mobile number first", "error");
+    toast("Enter your email, username or mobile number first", "error");
     return;
   }
   try {

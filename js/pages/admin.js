@@ -5,9 +5,9 @@ import { esc, qs, qsa, debounce, restrictInput } from "../core/dom.js";
 import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME } from "../core/constants.js";
+import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH } from "../core/constants.js";
 import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
-import { signOut, adminSetPassword } from "../services/auth.js";
+import { signOut, adminSetPassword, decideAccountRequest } from "../services/auth.js";
 import { allApplications, applicationDetail, myApplications, deleteApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust, balanceFor, withAccrual } from "../services/balances.js";
 import { review, pendingQueue, recommend } from "../services/approvals.js";
@@ -48,6 +48,7 @@ const SECTIONS = [
   ["audit", "Audit Log", "audit.view"],
   ["hols", "Holidays", null],
   ["types", "Leave Types", null],
+  ["signups", "Account requests", "invites.manage"],
   ["invites", "Invites & Resets", "invites.manage"],
   ["settings", "Settings", "settings.manage"],
   ["users", "Users & Roles", "users.manage", "Super admin"],
@@ -56,6 +57,7 @@ const SECTIONS = [
 
 let section = "dash";
 let reviewBadge = 0;
+let signupBadge = 0;
 // Race guard: a still-running render from an older go() must never write into
 // the shared #view after a newer navigation started.
 let navSeq = 0;
@@ -73,7 +75,7 @@ function renderSide() {
   qs("#side-nav").innerHTML = visibleSections().map(([k, label, , g = ""]) => {
     const head = g !== group ? `<p class="side-group">${esc(g)}</p>` : "";
     group = g;
-    return `${head}<button class="side-link ${section === k ? "on" : ""}" data-sec="${k}"><span>${esc(label)}</span>${k === "review" && reviewBadge ? `<span class="side-count">${reviewBadge}</span>` : ""}</button>`;
+    return `${head}<button class="side-link ${section === k ? "on" : ""}" data-sec="${k}"><span>${esc(label)}</span>${k === "review" && reviewBadge ? `<span class="side-count">${reviewBadge}</span>` : ""}${k === "signups" && signupBadge ? `<span class="side-count">${signupBadge}</span>` : ""}</button>`;
   }).join("");
   qsa("#side-nav .side-link").forEach((b) => (b.onclick = () => {
     qs("#sidebar").classList.remove("open");
@@ -102,6 +104,7 @@ async function go(next, arg) {
     else if (next === "types") await vTypes();
     else if (next === "users") await vUsers();
     else if (next === "invites") await vInvites();
+    else if (next === "signups") await vSignups();
     else if (next === "settings") await vSettings();
     else if (next === "system") await vSystem();
   } catch (e) {
@@ -604,7 +607,7 @@ async function vBals(uidFilter) {
   const seq = navSeq;
   view.innerHTML = `<div class="card panel"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="flex:1;margin:0">Leave Balances</h3>
       ${can(user, "balances.adjust") ? `<button class="btn btn-primary btn-sm" id="extra-btn">Add credits for extra work</button>` : ""}</div>
-    <p class="muted" style="font-size:13px;margin:6px 0 0">Every employee earns 1.5 points at the start of each month. One point is one working day.</p>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Every employee earns ${ACCRUAL_PER_MONTH} points at the start of each month. One point is one working day.</p>
     <div class="filter-row" style="margin-top:12px">
       <input class="field" id="b-search" placeholder="Search employee or ID no." aria-label="Search employee">
       <select class="field" id="b-left" aria-label="Remaining"><option value="">Any remaining</option><option value="none">No points left</option><option value="low">5 points or fewer</option></select>
@@ -898,10 +901,10 @@ async function vHols() {
 
 async function vTypes() {
   view.innerHTML = `<div class="card panel"><h3 style="margin:0">Leave type</h3>
-    <p class="muted" style="font-size:13px;margin:6px 0 0">The old leave types are retired. Every application now uses the single Leave Balance, which earns 1.5 points at the start of each month.</p>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">The old leave types are retired. Every application now uses the single Leave Balance, which earns ${ACCRUAL_PER_MONTH} points at the start of each month.</p>
     <div class="table-scroll" style="margin-top:12px"><table class="data stackable"><thead><tr><th>Code</th><th>Name</th><th>Earned per month</th><th>Requires doc</th><th>Max days</th></tr></thead><tbody>
       <tr><td data-th="Code">${esc(LEAVE_TYPE_CODE)}</td><td data-th="Name" class="ow">${esc(LEAVE_TYPE_NAME)}</td>
-      <td data-th="Earned per month">1.5</td><td data-th="Requires doc">no</td><td data-th="Max days">0</td></tr>
+      <td data-th="Earned per month">${ACCRUAL_PER_MONTH}</td><td data-th="Requires doc">no</td><td data-th="Max days">0</td></tr>
     </tbody></table></div></div>`;
 }
 
@@ -977,6 +980,72 @@ async function vInvites() {
     }));
   };
   await reloadInv();
+}
+
+// Self-made accounts wait here until HR checks the ID and approves.
+async function vSignups() {
+  const seq = navSeq;
+  view.innerHTML = `<div class="card panel"><h3>Account requests</h3>
+    <p style="color:var(--muted);font-size:14px">People who made their own account. Check the ID photo and number, then approve or reject. Approved accounts can sign in with their username right away.</p>
+    <div id="su-out">${skeletonList(2)}</div></div>`;
+  const all = await repo.list("accountRequests", { where: [["status", "==", "pending"]], limit: 100 });
+  if (seq !== navSeq) return;
+  all.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+  signupBadge = all.length; renderSide();
+  qs("#su-out").innerHTML = all.length ? all.map((r) => `<div class="card" style="padding:14px;margin:0 0 12px;display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+      <button class="btn-plain" data-photo="${esc(r.id)}" aria-label="Open ID photo of ${esc(r.name || "")}" style="padding:0;border:0;background:none;cursor:zoom-in">
+        <img src="${esc(r.idPhoto || "")}" alt="ID photo" style="width:160px;max-height:120px;object-fit:cover;border-radius:10px;border:1px solid var(--line,#e2e8f0)"></button>
+      <dl class="kv" style="flex:1;min-width:200px;margin:0">
+        <dt>Name</dt><dd class="ow"><b>${esc(r.name || "")}</b></dd>
+        <dt>Username</dt><dd class="ow">${esc(r.username || "")}</dd>
+        <dt>ID number</dt><dd class="ow">${esc(r.idNumber || "")}</dd>
+        <dt>Sex · Mobile</dt><dd>${esc(r.sex || "—")} · ${esc(r.phone || "—")}</dd>
+        <dt>Requested</dt><dd>${esc(String(r.createdAt || "").slice(0, 16).replace("T", " "))}</dd>
+      </dl>
+      <div style="display:flex;gap:8px;align-self:center">
+        <button class="btn btn-primary btn-sm" data-approve="${esc(r.id)}">Approve</button>
+        <button class="btn btn-ghost btn-sm" data-reject="${esc(r.id)}" style="color:var(--danger)">Reject</button>
+      </div></div>`).join("")
+    : `<p style="color:var(--muted)">No account requests waiting.</p>`;
+  const find = (id) => all.find((r) => r.id === id) || {};
+  qsa("[data-photo]", view).forEach((b) => (b.onclick = () => {
+    const r = find(b.dataset.photo);
+    openModal(`<h3 class="ow">${esc(r.name || "")} · ID ${esc(r.idNumber || "")}</h3>
+      <img src="${esc(r.idPhoto || "")}" alt="ID photo" style="width:100%;border-radius:10px">
+      <div style="text-align:right;margin-top:12px"><button class="btn btn-ghost" data-close>Close</button></div>`);
+  }));
+  qsa("[data-approve]", view).forEach((b) => (b.onclick = async () => {
+    const r = find(b.dataset.approve);
+    const depts = await listDepartments().catch(() => []);
+    openModal(`<h3>Approve ${esc(r.name || "")}?</h3>
+      <p style="color:var(--muted);font-size:14px">They become an employee and can sign in as <b class="ow">${esc(r.username || "")}</b>. You can change the role later on Users &amp; Roles.</p>
+      <div class="form-grid">
+        <div><label class="sec-label" for="su-dept">Department</label><input class="field ow" id="su-dept" list="su-dept-list"><datalist id="su-dept-list">${depts.map((d) => `<option value="${esc(d.name)}">`).join("")}</datalist></div>
+        <div><label class="sec-label" for="su-pos">Position</label><input class="field ow" id="su-pos"></div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="su-yes">Approve</button></div>`);
+    qs("#su-yes").onclick = async () => {
+      qs("#su-yes").disabled = true;
+      try {
+        await decideAccountRequest(r.id, true, user, { department: qs("#su-dept").value.trim(), position: qs("#su-pos").value.trim() });
+        closeOverlays(); toast(`${r.name} approved`, "success"); vSignups();
+      } catch (e) { toast(e.message || "Approve failed", "error"); qs("#su-yes").disabled = false; }
+    };
+  }));
+  qsa("[data-reject]", view).forEach((b) => (b.onclick = () => {
+    const r = find(b.dataset.reject);
+    openModal(`<h3>Reject ${esc(r.name || "")}?</h3>
+      <label class="sec-label" for="su-why">Reason (they see this when they try to sign in)</label>
+      <input class="field" id="su-why" maxlength="200" placeholder="ID photo is not clear">
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="su-no" style="background:var(--danger)">Reject</button></div>`);
+    qs("#su-no").onclick = async () => {
+      qs("#su-no").disabled = true;
+      try {
+        await decideAccountRequest(r.id, false, user, { reason: qs("#su-why").value });
+        closeOverlays(); toast(`${r.name} rejected`, "success"); vSignups();
+      } catch (e) { toast(e.message || "Reject failed", "error"); qs("#su-no").disabled = false; }
+    };
+  }));
 }
 
 async function vUsers() {
@@ -1100,3 +1169,12 @@ function watchQueue() {
 renderSide();
 go("dash");
 if (can(user, "leave.review")) watchQueue();
+// Sidebar count of sign-ups waiting for HR, kept live.
+// shortcut: downloads each pending request with its photo; fine for a few dozen, move the count to a small counter doc if requests pile up.
+if (can(user, "invites.manage")) {
+  try {
+    repo.subscribe("accountRequests", { where: [["status", "==", "pending"]], limit: 100 }, (rows) => {
+      if (rows.length !== signupBadge) { signupBadge = rows.length; renderSide(); }
+    });
+  } catch (e) { console.error(e); }
+}

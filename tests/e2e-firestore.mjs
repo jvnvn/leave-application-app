@@ -366,11 +366,53 @@ const out = await run(async () => {
     try { await balances.adjust(sup2.uid, LEAVE_TYPE_CODE, 5, "self", sup2Acts, "adjust"); } catch { selfCredit = true; }
     t("supervisor cannot give themselves points (rules)", selfCredit);
     await auth.signOut();
+
+    // Self sign-up: request, wait for HR, approve or reject.
+    const fbc = await (await import("/js/data/firebase-app.js")).firebaseCtx();
+    const bigPhoto = "data:image/jpeg;base64," + "A".repeat(600000);
+    const suName = `ana${RUN}`, suBad = `bad${RUN}`;
+    const suReq = { username: suName, password: "Signup123", confirm: "Signup123", name: "Ana Signup", idNumber: "ID-77", sex: "female", phone: "09170001111", idPhoto: bigPhoto };
+    const su = await auth.requestAccount(suReq);
+    t("sign-up request sent (600 KB photo)", su.username === suName);
+    let taken = "";
+    try { await auth.requestAccount(suReq); } catch (e) { taken = e.message; }
+    t("sign-up: taken username refused", /taken/.test(taken), taken);
+    let waitMsg = "";
+    try { await auth.signIn(suName, "Signup123"); } catch (e) { waitMsg = e.message; }
+    t("sign-up: cannot sign in before approval", /waiting for HR/.test(waitMsg), waitMsg);
+    await fbc.authMod.signInWithEmailAndPassword(fbc.auth, rules.usernameEmail(suName), "Signup123");
+    let selfApprove = false, selfProfile = false, selfList = false;
+    try { await repo.update("accountRequests", su.uid, { status: "approved" }); } catch { selfApprove = true; }
+    try { await repo.create("users", { email: rules.usernameEmail(suName), role: "employee", status: "active" }, su.uid); } catch { selfProfile = true; }
+    try { await repo.list("accountRequests", { limit: 5 }); } catch { selfList = true; }
+    t("sign-up: applicant cannot approve, make a profile, or list requests (rules)", selfApprove && selfProfile && selfList, JSON.stringify({ selfApprove, selfProfile, selfList }));
+    await fbc.authMod.signOut(fbc.auth);
+    const bad = await auth.requestAccount({ ...suReq, username: suBad, name: "Bad Signup" });
+    const hr = await auth.signIn("admin@example.com", "Admin123!");
+    const pendingSu = await repo.list("accountRequests", { where: [["status", "==", "pending"]], limit: 50 });
+    t("HR sees pending sign-ups with ID photo", pendingSu.some((r) => r.id === su.uid && r.idPhoto === bigPhoto && r.idNumber === "ID-77"));
+    await auth.decideAccountRequest(su.uid, true, hr, { department: "Ops", position: "Clerk" });
+    await auth.decideAccountRequest(bad.uid, false, hr, { reason: "ID photo is not clear" });
+    const suProf = await repo.get("users", su.uid);
+    t("approve makes an employee profile", suProf && suProf.role === "employee" && suProf.employeeNo === "ID-77" && suProf.department === "Ops", JSON.stringify(suProf && { role: suProf.role, no: suProf.employeeNo }));
+    let again = "";
+    try { await auth.decideAccountRequest(su.uid, false, hr); } catch (e) { again = e.message; }
+    t("a handled request cannot be decided twice", /already handled/.test(again), again);
+    await auth.signOut();
+    const suIn = await auth.signIn(suName.toUpperCase(), "Signup123");
+    t("approved sign-up signs in with username (any case)", suIn.role === "employee" && suIn.name === "Ana Signup", suIn.role);
+    const suBal = await repo.get("leaveBalances", `${su.uid}_${LEAVE_TYPE_CODE}`);
+    t("approved sign-up has a Leave Balance", !!suBal && suBal.used === 0);
+    await auth.signOut();
+    let rejMsg = "";
+    try { await auth.signIn(suBad, "Signup123"); } catch (e) { rejMsg = e.message; }
+    t("rejected sign-up sees the reason", /did not approve.*not clear/.test(rejMsg), rejMsg);
+
     await auth.signIn("admin@example.com", "Admin123!");
     await leaveTypes.removeLeaveType(qaEmpType, admin).catch(() => {});
     const logs = await repo.list("auditLogs", { limit: 100 });
     const acts = new Set(logs.map((l) => l.action));
-    for (const a of ["application_submitted", "application_for_final_approval", "application_approved", "application_rejected", "application_cancelled", "user_deleted", "leave_type_created", "leave_type_updated", "leave_type_removed"]) {
+    for (const a of ["application_submitted", "application_for_final_approval", "application_approved", "application_rejected", "application_cancelled", "user_deleted", "leave_type_created", "leave_type_updated", "leave_type_removed", "account_approved", "account_rejected"]) {
       t("audit has " + a, acts.has(a));
     }
   } catch (e) {
