@@ -14,6 +14,17 @@ export function daysLabel(n) {
   return `${v} Day${v === 1 ? "" : "s"}`;
 }
 
+/** Short readable date and time for timestamp strings (ISO) or Date. */
+export function displayDateTime(value) {
+  if (!value) return "";
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString("en-PH", {
+    month: "short", day: "numeric", year: "numeric",
+    hour: "numeric", minute: "2-digit",
+  });
+}
+
 export function fileSize(bytes) {
   const b = Number(bytes) || 0;
   if (b < 1024) return `${b} B`;

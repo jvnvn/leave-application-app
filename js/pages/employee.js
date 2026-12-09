@@ -3,7 +3,7 @@
  * + draft autosave so updates never wipe the form. */
 import { requireEmployee } from "../core/router.js";
 import { esc, qs, qsa, debounce, avatarColor, restrictInput } from "../core/dom.js";
-import { initials, daysLabel } from "../core/format.js";
+import { initials, daysLabel, displayDateTime } from "../core/format.js";
 import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication } from "../core/rules.js";
 import { todayISO, monthGrid, monthLabel, addMonths, parseISODate } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
@@ -56,22 +56,34 @@ function cleanupSubs() {
 
 function renderNav(unread) {
   const tabs = [["home", "Home"], ["req", "Requests"], ["cal", "Calendar"], ["not", "Notifications"], ["me", "Profile"]];
-  qs("#nav").innerHTML = tabs.map(([k, label]) =>
+  const html = tabs.map(([k, label]) =>
     `<button data-tab="${k}" class="${tab === k || (tab === "wizard" && k === "req") ? "on" : ""}">${ICONS[k]}<span>${label}${k === "not" && unread ? ` <span class="nbadge">${unread}</span>` : ""}</span></button>`
   ).join("");
-  qs("#nav").onclick = (e) => {
+  const onNav = (e) => {
     const b = e.target.closest("[data-tab]");
     if (b) show(b.dataset.tab);
   };
+  qs("#nav").innerHTML = html;
+  qs("#nav").onclick = onNav;
+  const sideNav = qs("#nav-side");
+  if (sideNav) {
+    sideNav.innerHTML = html;
+    sideNav.onclick = onNav;
+  }
   qs("#fab").style.display = tab === "wizard" ? "none" : "";
+  const sideNew = qs("#side-new");
+  if (sideNew) sideNew.style.display = tab === "wizard" ? "none" : "";
 }
 
 qs("#fab").addEventListener("click", () => show("wizard"));
+const sideNew = qs("#side-new");
+if (sideNew) sideNew.addEventListener("click", () => show("wizard"));
 
 async function show(next, arg) {
   cleanupSubs();
   closeOverlays();
   tab = next;
+  app.dataset.view = next;
   try {
     if (next === "home") await renderHome();
     else if (next === "req") await renderRequests();
@@ -138,7 +150,7 @@ async function renderHome() {
   qsa("[data-id]", app).forEach((c) => {
     const v = c.querySelector(".view-btn");
     if (v) v.onclick = (e) => { e.stopPropagation(); openDetail(c.dataset.id); };
-    else c.onclick = () => openDetail(c.dataset.id);
+    c.onclick = () => openDetail(c.dataset.id);
   });
 }
 
@@ -474,7 +486,7 @@ async function renderNotifications() {
     box.innerHTML = rows.length ? rows.map((n) => `<div class="card req-card" data-nid="${esc(n.id)}" style="${n.read ? "opacity:.65" : ""}">
         <div class="req-accent ${n.read ? "CANCELLED" : "PENDING"}"></div>
         <div class="req-main"><b class="ow">${esc(n.title)}</b><p class="ow" style="margin:4px 0;font-size:14px">${esc(n.body || "")}</p>
-        <span style="font-size:12px;color:var(--muted)">${esc(n.createdAt || "")}</span></div></div>`).join("")
+        <span style="font-size:12px;color:var(--muted)">${esc(displayDateTime(n.createdAt))}</span></div></div>`).join("")
       : emptyState("🔔", "No notifications");
     qsa("[data-nid]", box).forEach((c) => (c.onclick = async () => { await markRead(c.dataset.nid); }));
     renderNav(rows.filter((n) => !n.read).length);
@@ -500,10 +512,8 @@ async function renderProfile() {
       <dt>Sex</dt><dd>${esc(user.sex || "—")}</dd>
       <dt>Applications</dt><dd>${apps.length}</dd>
     </dl></div></div>
-    <div class="emp-sec"><p class="sec-label">Leave Balance</p>
-      ${leaveBalanceCard(bals[0] || {})}
-    </div>
-    <div class="emp-sec"><button class="btn btn-danger" id="signout" style="width:100%">Sign out</button></div>`;
+    <div class="emp-sec">${leaveBalanceCard(bals[0] || {})}</div>
+    <div class="emp-sec profile-signout"><button class="btn btn-danger signout-btn" id="signout">Sign out</button></div>`;
   qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
 }
 

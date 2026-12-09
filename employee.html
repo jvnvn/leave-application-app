@@ -17,10 +17,21 @@
 <link rel="stylesheet" href="css/employee.css">
 </head>
 <body class="emp-app">
-<div class="emp-col">
-  <main class="emp-body" id="app"></main>
-  <button class="fab" id="fab" aria-label="New leave application">+</button>
-  <nav class="bottom-nav" aria-label="Main"><div class="bottom-nav-inner" id="nav"></div></nav>
+<div class="emp-shell">
+  <aside class="emp-side" aria-label="Employee navigation">
+    <div class="side-brand">
+      <span class="side-mark" aria-hidden="true">AL</span>
+      <div><b>Aurora Leave</b><span>Employee portal</span></div>
+    </div>
+    <nav class="side-nav" id="nav-side"></nav>
+    <button class="side-new" id="side-new" type="button"><span aria-hidden="true">+</span> New request</button>
+    <p class="side-foot">Municipality of Aurora<br>Isabela</p>
+  </aside>
+  <div class="emp-col">
+    <main class="emp-body" id="app"></main>
+    <button class="fab" id="fab" aria-label="New leave application">+</button>
+    <nav class="bottom-nav" aria-label="Main"><div class="bottom-nav-inner" id="nav"></div></nav>
+  </div>
 </div>
 <script type="module" src="js/pages/employee.js"></script>
 <script type="module" src="js/pwa.js"></script>
