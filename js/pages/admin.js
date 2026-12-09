@@ -13,7 +13,6 @@ import { allBalances, allTransactions, transactions, adjust, balanceFor, withAcc
 import { review, pendingQueue, recommend } from "../services/approvals.js";
 import { listEmployees, getEmployee, saveEmployee, setStatus, listDepartments, inviteEmployee, inviteLink, repairInviteEmail } from "../services/employees.js";
 import { listHolidays, saveHoliday, removeHoliday } from "../services/holidays.js";
-import { listLeaveTypes } from "../services/leaveTypes.js";
 import { listAudit } from "../services/audit.js";
 import { getSettings, saveSettings } from "../services/settings.js";
 import { emailConfigured, sendInviteEmail } from "../services/email.js";
@@ -872,16 +871,12 @@ async function vHols() {
 }
 
 async function vTypes() {
-  const seq = navSeq;
   view.innerHTML = `<div class="card panel"><h3 style="margin:0">Leave type</h3>
     <p class="muted" style="font-size:13px;margin:6px 0 0">The old leave types are retired. Every application now uses the single Leave Balance, which earns 1.5 points at the start of each month.</p>
-    <div id="t-out" style="margin-top:12px">${skeletonList(1)}</div></div>`;
-  const rows = (await listLeaveTypes(true)).filter((t) => t.active);
-  if (seq !== navSeq) return;
-  const body = rows.map((t) => `<tr><td data-th="Code">${esc(t.code || t.id)}</td><td data-th="Name" class="ow">${esc(t.name)}</td>
-      <td data-th="Active">yes</td><td data-th="Requires doc">${t.requiresDoc ? "yes" : "no"}</td><td data-th="Max days">${esc(String(t.maxDays || 0))}</td></tr>`).join("")
-    || `<tr><td colspan="5">${emptyState("🗂", "No active leave type")}</td></tr>`;
-  qs("#t-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Code</th><th>Name</th><th>Active</th><th>Requires doc</th><th>Max days</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    <div class="table-scroll" style="margin-top:12px"><table class="data stackable"><thead><tr><th>Code</th><th>Name</th><th>Earned per month</th><th>Requires doc</th><th>Max days</th></tr></thead><tbody>
+      <tr><td data-th="Code">${esc(LEAVE_TYPE_CODE)}</td><td data-th="Name" class="ow">${esc(LEAVE_TYPE_NAME)}</td>
+      <td data-th="Earned per month">1.5</td><td data-th="Requires doc">no</td><td data-th="Max days">0</td></tr>
+    </tbody></table></div></div>`;
 }
 
 function fixInviteModal(inv, reload) {
