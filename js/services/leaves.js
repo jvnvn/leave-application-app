@@ -1,5 +1,6 @@
 /* Leaves service — thin wrapper over repo atomic ops + read helpers. */
 import { repo } from "../data/repository.js";
+import { sendApplicationPush } from "./push.js";
 import { calcWorkingDays } from "../core/rules.js";
 
 export async function myApplications(uid, filter = "all", limit = 200) {
@@ -38,7 +39,9 @@ export async function applicationDetail(id) {
 }
 
 export async function submitLeave(application, documents = []) {
-  return repo.submitApplication({ application, documents });
+  const r = await repo.submitApplication({ application, documents });
+  sendApplicationPush(r && r.id);
+  return r;
 }
 
 export async function cancelLeave(applicationId, actor) {

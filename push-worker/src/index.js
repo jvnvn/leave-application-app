@@ -14,12 +14,13 @@ export default {
     const cors = corsHeaders(request, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
-    if (request.method !== "POST" || url.pathname !== "/notify") return json({ error: "not found" }, 404, cors);
+    if (request.method !== "POST" || !["/notify", "/notify-application"].includes(url.pathname)) return json({ error: "not found" }, 404, cors);
     const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
     if (!token) return json({ error: "sign in first" }, 401, cors);
     let id = "";
     try { ({ id = "" } = await request.json()); } catch { /* bad body */ }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return json({ error: "bad id" }, 400, cors);
+    if (url.pathname === "/notify-application") return notifyApplication(env, token, id, cors);
 
     const note = await readDoc(env, token, `notifications/${id}`);
     if (note.status !== 200) return json({ error: "notification not readable" }, note.status === 404 ? 404 : 403, cors);
@@ -32,16 +33,50 @@ export default {
     const s = sub.fields;
     if (!/^https:\/\//.test(s.endpoint || "")) return json({ sent: false, reason: "bad subscription" }, 200, cors);
 
-    const payload = await buildPushPayload(
-      { data: JSON.stringify({ title: n.title || "Aurora Leave", body: n.body || "", tag: id }), options: { ttl: 24 * 3600, urgency: "high" } },
-      { endpoint: s.endpoint, expirationTime: null, keys: { p256dh: s.p256dh, auth: s.auth } },
-      { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY },
-    );
-    const res = await fetch(s.endpoint, payload);
+    const status = await push(env, s, { title: n.title || "Aurora Leave", body: n.body || "", tag: id, url: "employee.html" });
     // 404/410: the phone dropped this subscription; the app saves a new one on next open.
-    return json({ sent: res.ok, status: res.status }, 200, cors);
+    return json({ sent: status >= 200 && status < 300, status }, 200, cors);
   },
 };
+
+/* New application: the applicant's app calls this right after submitting.
+ * The application must be readable with the applicant's token, just
+ * submitted, and still waiting for the first review. Every reviewer phone
+ * (staffPushSubs) except the applicant's own gets one push. */
+async function notifyApplication(env, token, id, cors) {
+  const app = await readDoc(env, token, `leaveApplications/${id}`);
+  if (app.status !== 200) return json({ error: "application not readable" }, app.status === 404 ? 404 : 403, cors);
+  const a = app.fields;
+  if (a.status !== "FOR_SUPERVISOR_REVIEW" || Date.now() - Date.parse(a.submittedAt || 0) > MAX_AGE_MS) return json({ error: "not a new application" }, 409, cors);
+  const subs = await listDocs(env, token, "staffPushSubs");
+  const message = {
+    title: "New leave application",
+    body: `${a.employeeName || "An employee"} · ${a.leaveTypeName || "Leave"} · ${a.startDate || ""} to ${a.endDate || ""}`.slice(0, 300),
+    tag: `app-${id}`, url: "admin.html",
+  };
+  const targets = subs.filter((s) => s.id !== a.uid && /^https:\/\//.test(s.endpoint || ""));
+  const results = await Promise.allSettled(targets.map((s) => push(env, s, message)));
+  return json({ sent: results.filter((r) => r.status === "fulfilled" && r.value >= 200 && r.value < 300).length, of: targets.length }, 200, cors);
+}
+
+async function push(env, s, message) {
+  const payload = await buildPushPayload(
+    { data: JSON.stringify(message), options: { ttl: 24 * 3600, urgency: "high" } },
+    { endpoint: s.endpoint, expirationTime: null, keys: { p256dh: s.p256dh, auth: s.auth } },
+    { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY },
+  );
+  return (await fetch(s.endpoint, payload)).status;
+}
+
+// shortcut: one page of 200 reviewer phones; page with nextPageToken if staff ever exceed that.
+async function listDocs(env, token, collection) {
+  const res = await fetch(`https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${collection}?pageSize=200`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  const body = await res.json();
+  return (body.documents || []).map((d) => ({ id: d.name.split("/").pop(), ...plain(d.fields || {}) }));
+}
 
 async function readDoc(env, token, path) {
   const res = await fetch(`https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${path}`, {

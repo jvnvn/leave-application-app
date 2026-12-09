@@ -20,7 +20,7 @@ self.addEventListener("push", (event) => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data ? event.data.text() : "" }; }
   event.waitUntil(self.registration.showNotification(d.title || "Aurora Leave", {
-    body: d.body || "", icon: "icons/icon-192.png", tag: d.tag || undefined, data: { url: "employee.html" },
+    body: d.body || "", icon: "icons/icon-192.png", tag: d.tag || undefined, data: { url: d.url || "employee.html" },
   }));
 });
 
@@ -30,7 +30,8 @@ self.addEventListener("notificationclick", (event) => {
   const url = new URL((event.notification.data && event.notification.data.url) || "employee.html", self.registration.scope).href;
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const open = wins.find((w) => w.url.includes("employee.html")) || wins[0];
+    const page = new URL(url).pathname.split("/").pop();
+    const open = wins.find((w) => w.url.includes(page)) || wins[0];
     if (open) return open.focus();
     return self.clients.openWindow(url);
   })());

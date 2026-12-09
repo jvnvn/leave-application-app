@@ -280,6 +280,21 @@ service cloud.firestore {
       allow delete: if signedIn() && uid == myUid();
     }
 
+    // Reviewers' phones, told by the push sender about new applications. The
+    // sender acts with the applicant's token, so any signed-in user may read
+    // them; an address is useless without the sender's private signing key.
+    match /staffPushSubs/{uid} {
+      allow get, list: if signedIn();
+      allow create, update: if signedIn() && uid == myUid() && isReviewer(myRole())
+        && request.resource.data.keys().hasOnly(['endpoint', 'p256dh', 'auth', 'role', 'updatedAt'])
+        && request.resource.data.endpoint is string && request.resource.data.endpoint.matches('https://.+')
+        && request.resource.data.endpoint.size() < 1000
+        && request.resource.data.p256dh is string && request.resource.data.p256dh.size() < 200
+        && request.resource.data.auth is string && request.resource.data.auth.size() < 100
+        && request.resource.data.role == myRole();
+      allow delete: if signedIn() && (uid == myUid() || isHr(myRole()));
+    }
+
     match /fileBlobs/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/fileBlobs/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());

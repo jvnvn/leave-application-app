@@ -8,6 +8,7 @@ import { toast, installGlobalHandlers } from "../core/toast.js";
 import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH } from "../core/constants.js";
 import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword, decideAccountRequest } from "../services/auth.js";
+import { savePushSubscription } from "../services/push.js";
 import { allApplications, applicationDetail, myApplications, deleteApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust, balanceFor, withAccrual } from "../services/balances.js";
 import { review, pendingQueue, recommend } from "../services/approvals.js";
@@ -34,6 +35,25 @@ const view = qs("#view");
 qs("#who").textContent = `${user.name || user.email} · ${user.role === "sys_admin" ? "Super admin" : user.role} · ${new Date().toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`;
 mountFooter(qs(".admin-main"));
 qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
+// Phone notifications for new applications (sent by push-worker/ even when
+// the app is closed). Reviewers only; employees subscribe on their own page.
+if (can(user, "leave.review") && "Notification" in window && "serviceWorker" in navigator) {
+  const staffSub = () => savePushSubscription(user.uid, "staffPushSubs", { role: user.role });
+  if (Notification.permission === "granted") staffSub();
+  else if (Notification.permission === "default") {
+    const b = document.createElement("button");
+    b.className = "btn btn-ghost btn-sm";
+    b.textContent = "🔔 Phone notifications";
+    b.title = "Get a phone notification when an employee applies";
+    b.onclick = async () => {
+      const r = await Notification.requestPermission();
+      if (r === "granted") { await staffSub(); toast("Phone notifications are on", "success"); }
+      else toast("Notifications are blocked. Turn them on in the phone or browser settings.", "error");
+      b.remove();
+    };
+    qs("#signout").before(b);
+  }
+}
 qs("#menu-btn").onclick = () => qs("#sidebar").classList.toggle("open");
 
 // [key, label, permission, group]. The "Super admin" group is sys_admin only.

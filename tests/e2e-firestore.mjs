@@ -410,6 +410,10 @@ const out = await run(async () => {
     try { await repo.create("pushSubs", subDoc, empUid); } catch { otherSub = true; }
     try { await repo.create("pushSubs", { ...subDoc, endpoint: "http://evil.test/x" }, su.uid); } catch { badSub = true; }
     t("push subscription: own saves, others' and non-https refused (rules)", ownSub && otherSub && badSub, JSON.stringify({ ownSub, otherSub, badSub }));
+    let empStaffSub = false, empListStaff = true;
+    try { await repo.create("staffPushSubs", { ...subDoc, role: "employee" }, su.uid); } catch { empStaffSub = true; }
+    try { await repo.list("staffPushSubs", { limit: 5 }); } catch { empListStaff = false; }
+    t("staff phones: employees cannot register as staff but can list for the sender (rules)", empStaffSub && empListStaff, JSON.stringify({ empStaffSub, empListStaff }));
     const suBal = await repo.get("leaveBalances", `${su.uid}_${LEAVE_TYPE_CODE}`);
     t("approved sign-up has a Leave Balance", !!suBal && suBal.used === 0);
     await auth.signOut();
@@ -419,6 +423,11 @@ const out = await run(async () => {
 
     await auth.signIn("admin@example.com", "Admin123!");
     const subAsHr = await repo.get("pushSubs", su.uid).catch(() => null);
+    const adminNow = auth.currentUser();
+    let staffOwn = true, staffFakeRole = false;
+    try { await repo.create("staffPushSubs", { ...subDoc, role: "sys_admin" }, adminNow.uid); } catch { staffOwn = false; }
+    try { await repo.create("staffPushSubs", { ...subDoc, role: "hr_staff" }, adminNow.uid); } catch { staffFakeRole = true; }
+    t("staff phones: reviewer saves own with their real role only (rules)", staffOwn && staffFakeRole, JSON.stringify({ staffOwn, staffFakeRole }));
     t("push subscription readable by reviewers (for the sender)", !!subAsHr && subAsHr.endpoint === "https://fcm.googleapis.com/fcm/send/e2e");
     await leaveTypes.removeLeaveType(qaEmpType, admin).catch(() => {});
     const logs = await repo.list("auditLogs", { limit: 100 });
