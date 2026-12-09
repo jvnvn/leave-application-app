@@ -18,6 +18,7 @@ import {
   accrualStartMonth,
   accruedPoints,
   balancePoints,
+  earnedPointsFor,
 } from "../js/core/rules.js";
 import { HOLIDAY_KIND_LABELS, LEAVE_TYPE_CODE, ACCRUAL_PER_MONTH, BALANCE_START_MONTH } from "../js/core/constants.js";
 
@@ -121,6 +122,15 @@ t("1.5 points accrue every month from the start month", () => {
 t("remaining adds the bonus and subtracts used and pending", () => {
   assert.equal(balancePoints({ bonus: 1, used: 2, pending: 0.5 }, 3), 1.5);
   assert.equal(balancePoints({}, 0), 0);
+});
+t("legacy rows keep their stored credit so old applications can be settled", () => {
+  assert.equal(earnedPointsFor("vacation", { earned: 25 }, "2024-01-01", "2026-12-09"), 25);
+  assert.equal(earnedPointsFor("sick", { earned: 15 }, "2024-01-01", "2026-12-09"), 15);
+  assert.equal(earnedPointsFor("vacation", {}, "2024-01-01", "2026-12-09"), 1.5);
+});
+t("the single balance always derives its credit from accrual", () => {
+  assert.equal(earnedPointsFor(LEAVE_TYPE_CODE, { earned: 25 }, "", "2026-12-09"), 1.5);
+  assert.equal(earnedPointsFor(LEAVE_TYPE_CODE, { earned: 25 }, "", "2027-02-01"), 4.5);
 });
 
 t("mobile numbers normalize to one key", () => {

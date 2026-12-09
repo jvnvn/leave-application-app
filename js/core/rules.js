@@ -228,6 +228,16 @@ export function balancePoints(bal = {}, earned = 0) {
   return (earned || 0) + (bal.bonus || 0) - (bal.used || 0) - (bal.pending || 0);
 }
 
+/** Earned points to settle an application against. Legacy vacation/sick/spl
+ *  rows keep their stored credit so historical applications can still be
+ *  approved or rejected; the single balance derives 1.5 per month instead. */
+export function earnedPointsFor(leaveTypeCode, bal = {}, dateHired = "", asOf = "") {
+  if (LEGACY_BALANCE_CODES.includes(leaveTypeCode) && typeof bal.earned === "number") {
+    return bal.earned;
+  }
+  return accruedPoints({ dateHired, asOf }).earned;
+}
+
 /** Leftover sex rules for the retired types; the single balance allows all. */
 export const FEMALE_ONLY = ["maternity", "magna_carta"];
 export const MALE_ONLY = ["paternity"];

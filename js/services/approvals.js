@@ -1,7 +1,7 @@
 import { repo } from "../data/repository.js";
 
-export async function review(applicationId, action, actor, comment = "") {
-  return repo.reviewApplication({ applicationId, action, actor, comment });
+export async function review(applicationId, action, actor, comment = "", options = {}) {
+  return repo.reviewApplication({ applicationId, action, actor, comment, ...options });
 }
 
 export async function pendingQueue(limit = 200) {

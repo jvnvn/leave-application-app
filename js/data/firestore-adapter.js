@@ -12,7 +12,7 @@
  * Dates of leave stay "YYYY-MM-DD" strings; timestamps convert ISO string
  * <-> Date (stored as Firestore Timestamp) at this boundary only.
  */
-import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, normalizePhone, isEmailAddress, deletionBalanceEffect, accruedPoints, balancePoints, LEGACY_BALANCE_CODES } from "../core/rules.js";
+import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, reviewActionsFor, usesBalance, normalizePhone, isEmailAddress, deletionBalanceEffect, balancePoints, earnedPointsFor, LEGACY_BALANCE_CODES } from "../core/rules.js";
 import { LEAVE_TYPE_CODE } from "../core/constants.js";
 import { todayISO } from "../core/dates.js";
 import { firebaseCtx } from "./firebase-app.js";
@@ -247,8 +247,8 @@ export const firestoreAdapter = {
       const noBalance = !usesBalance(application.leaveTypeCode);
       const bal = balSnap.exists() ? balSnap.data() : { used: 0, pending: 0, bonus: 0 };
       if (!noBalance) {
-        const accrued = accruedPoints({ dateHired: meSnap.exists() ? meSnap.data().dateHired : "", asOf });
-        if (balancePoints(bal, accrued.earned) < days) throw new Error("Insufficient leave balance");
+        const earned = earnedPointsFor(application.leaveTypeCode, bal, meSnap.exists() ? meSnap.data().dateHired : "", asOf);
+        if (balancePoints(bal, earned) < days) throw new Error("Insufficient leave balance");
       }
       const appRef = fsMod.doc(fsMod.collection(db, "leaveApplications"));
       tx.set(appRef, { ...toDoc(application), workingDays: days, leaveTypeName: lt.name, status: "FOR_SUPERVISOR_REVIEW", submittedAt: new Date(), updatedAt: new Date() });
@@ -267,7 +267,7 @@ export const firestoreAdapter = {
     });
   },
 
-  async reviewApplication({ applicationId, action, actor, comment = "" }) {
+  async reviewApplication({ applicationId, action, actor, comment = "", allowInsufficient = false }) {
     const { db, fns } = await context();
     const { fsMod } = fns;
     // Collection reads can't run inside a web-SDK transaction — fetch first.
@@ -293,8 +293,8 @@ export const firestoreAdapter = {
       const days = calcWorkingDays(app.startDate, app.endDate, holidayDates);
       const pendingAfter = Math.max(0, (bal.pending || 0) - held);
       if (action === "APPROVED" && usesBalance(app.leaveTypeCode)) {
-        const accrued = accruedPoints({ dateHired: ownerSnap.exists() ? ownerSnap.data().dateHired : "", asOf });
-        if (balancePoints({ ...bal, pending: pendingAfter }, accrued.earned) < days) {
+        const earned = earnedPointsFor(app.leaveTypeCode, bal, ownerSnap.exists() ? ownerSnap.data().dateHired : "", asOf);
+        if (!allowInsufficient && balancePoints({ ...bal, pending: pendingAfter }, earned) < days) {
           throw new Error("Insufficient leave balance for this application");
         }
       }

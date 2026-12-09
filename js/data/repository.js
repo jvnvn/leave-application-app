@@ -13,7 +13,7 @@
  *   repo.remove(collection, id)
  *   repo.subscribe(collection, query, callback) -> unsubscribe fn
  *   repo.submitApplication({ application, documents }) -> { id, workingDays }
- *   repo.reviewApplication({ applicationId, action, actor, comment }) -> { ok }
+ *   repo.reviewApplication({ applicationId, action, actor, comment, allowInsufficient }) -> { ok }
  *   repo.cancelApplication({ applicationId, actor }) -> { ok }
  *   repo.deleteApplication({ applicationId, actor }) -> { ok, daysReturned }
  *     (HR admin only; returns held/used credits, removes approvals,

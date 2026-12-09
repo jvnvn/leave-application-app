@@ -289,8 +289,9 @@ async function vReview(id) {
   const d = await applicationDetail(id);
   if (seq !== navSeq) return;
   if (!d) { view.innerHTML = emptyState("🔍", "Not found"); return; }
-  // Balance snapshot via the known balance id (reviewers can't list balances).
-  const bal = await balanceFor(d.uid).catch(() => null);
+  // Balance snapshot for the balance this application draws from (legacy
+  // vacation/sick/spl rows keep their stored credit; new rows use accrual).
+  const bal = await balanceFor(d.uid, d.leaveTypeCode).catch(() => null);
   if (seq !== navSeq) return;
   const own = d.uid === user.uid;
   const actions = own ? [] : reviewActionsFor(user.role, d.status);
@@ -319,7 +320,7 @@ async function vReview(id) {
       <dt>Reason</dt><dd class="ow">${esc(d.reason || "")}</dd><dt>Emergency</dt><dd class="ow">${esc(d.emergencyName || "")} ${esc(d.emergencyPhone || "")}</dd>
       ${Object.entries(d.details || {}).map(([k, v]) => `<dt class="ow">${esc(k)}</dt><dd class="ow">${esc(String(v))}</dd>`).join("")}</dl>
       <h4>Leave Balance</h4><div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th></tr></thead>
-      <tbody>${bal ? `<tr><td>${esc(bal.leaveTypeName || LEAVE_TYPE_NAME)}</td><td>${bal.earned}</td><td>${bal.used}</td><td>${bal.pending}</td><td><b>${bal.remaining}</b></td></tr>` : `<tr><td colspan="5">No balance yet</td></tr>`}</tbody></table></div>
+      <tbody>${bal ? `<tr><td>${esc(d.leaveTypeName || bal.leaveTypeName || LEAVE_TYPE_NAME)}</td><td>${bal.earned}</td><td>${bal.used}</td><td>${bal.pending}</td><td><b>${bal.remaining}</b></td></tr>` : `<tr><td colspan="5">No balance yet</td></tr>`}</tbody></table></div>
       <h4>Documents</h4><p>${(d.documents || []).map((x) => `<button class="btn btn-ghost btn-sm doc-open" data-path="${esc(x.path || "")}">${esc(x.fileName || "file")}</button>`).join(" ") || "—"}</p>
       <h4>Approval timeline</h4>${timelineHtml(d.approvals)}
       ${recHtml}
@@ -348,16 +349,40 @@ async function vReview(id) {
     const action = b.dataset.act;
     const comment = qs("#rev-comment").value;
     if (action === "REJECTED" && !comment.trim()) { toast("A comment is required to reject", "error"); return; }
-    b.disabled = true;
-    try {
-      await review(id, action, user, comment);
-      const doneMsg = action === "FOR_FINAL_APPROVAL" ? "Sent to HR for final approval" : action === "APPROVED" ? "Approved" : "Rejected";
-      toast(doneMsg, "success");
-      go("review");
-    } catch (e) {
-      toast(e.message, "error");
-      b.disabled = false;
-    }
+    const run = async (allowInsufficient = false) => {
+      b.disabled = true;
+      try {
+        await review(id, action, user, comment, { allowInsufficient });
+        const doneMsg = action === "FOR_FINAL_APPROVAL" ? "Sent to HR for final approval" : action === "APPROVED" ? "Approved" : "Rejected";
+        toast(doneMsg, "success");
+        go("review");
+        return true;
+      } catch (e) {
+        b.disabled = false;
+        if (action === "APPROVED" && e.message === "Insufficient leave balance for this application") {
+          confirmInsufficient();
+          return false;
+        }
+        toast(e.message, "error");
+        return false;
+      }
+    };
+    const confirmInsufficient = () => {
+      const days = Number(d.workingDays) || 0;
+      // bal.remaining already holds this request's pending days, so release
+      // the hold to show what the employee actually has available.
+      const available = Math.round(((bal ? Number(bal.remaining) || 0 : 0) + days) * 100) / 100;
+      const after = Math.round((available - days) * 100) / 100;
+      const close = openModal(`<h3>Approve with insufficient balance?</h3>
+        <p><b class="ow">${esc(d.employeeName || "")}</b> — ${esc(d.leaveTypeName || "")}</p>
+        <p>${esc(d.startDate || "")} → ${esc(d.endDate || "")} · ${esc(daysLabel(days))}</p>
+        <dl class="kv"><dt>Available balance</dt><dd><b>${available}</b> points</dd>
+        <dt>Points used</dt><dd>${days}</dd><dt>Balance after approval</dt><dd><b>${after}</b> points</dd></dl>
+        <p style="color:var(--danger)">Warning: this application uses more points than the employee has available. Approving it will make the balance negative.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="ok-insufficient">Approve anyway</button></div>`);
+      qs("#ok-insufficient").onclick = () => { close(); run(true); };
+    };
+    await run(false);
   }));
 }
 
