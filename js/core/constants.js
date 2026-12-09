@@ -65,12 +65,12 @@ export const STATUS_LABEL = {
 };
 
 // One leave balance for everyone. A leave day costs one point and every
-// employee earns 1.5 points per month from the later of their hire month and
+// employee earns ACCRUAL_PER_MONTH points per month from the later of their hire month and
 // the month the single balance started. Change BALANCE_START_MONTH when the
 // policy is rolled out for a different period.
 export const LEAVE_TYPE_CODE = "leave_balance";
 export const LEAVE_TYPE_NAME = "Leave Balance";
-export const ACCRUAL_PER_MONTH = 1.5;
+export const ACCRUAL_PER_MONTH = 3;
 export const BALANCE_START_MONTH = "2026-12";
 
 export const RETIRED_LEAVE_TYPES = [

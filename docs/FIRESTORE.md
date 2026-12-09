@@ -37,7 +37,7 @@ Sign in as the sys_admin → **Settings → Seed reference data**.
 Idempotent; creates the single active **Leave Balance** type plus the 14
 retired types (kept inactive so historical applications keep their names),
 PH 2026 holidays (20 non-working + 13 working), departments, `settings/app`.
-It NEVER creates users or passwords. The **Leave Balance** earns 1.5 points
+It NEVER creates users or passwords. The **Leave Balance** earns 3 points
 per month from `BALANCE_START_MONTH` in `js/core/constants.js`; `earned` is
 derived at read time, never stored.
 

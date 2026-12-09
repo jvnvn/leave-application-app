@@ -148,7 +148,7 @@ for (const u of users) {
     await db.doc(`auditLogs/${id}-sub`).set({ actorUid: u.uid, action: "application_submitted", entity: "leave_application", entityId: id, createdAt: new Date(`${filed}T08:30:00.000Z`) });
     apps++;
   }
-  // The current single balance: 1.5 points this month, minus one application.
+  // The current single balance: 3 points this month, minus one application.
   const lbStatus = pick(["FOR_SUPERVISOR_REVIEW", "APPROVED"]);
   const lbStart = nextWorkday(addDays(TODAY, 3 + Math.floor(rnd() * 20)));
   const lbId = `demo-${u.employeeNo}-balance`;

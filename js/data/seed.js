@@ -1,5 +1,5 @@
 /* Seed: reference data. Idempotent — safe to re-run. One leave balance
- * (1.5 points a month) replaces the old per-type leave credits; the retired
+ * (3 points a month) replaces the old per-type leave credits; the retired
  * types stay as inactive rows so historical applications keep their names. */
 import { ACCRUAL_PER_MONTH, BALANCE_START_MONTH, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, RETIRED_LEAVE_TYPES } from "../core/constants.js";
 

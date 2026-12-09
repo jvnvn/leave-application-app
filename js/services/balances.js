@@ -6,7 +6,7 @@ import { todayISO } from "../core/dates.js";
 const blank = (uid) => ({ uid, leaveTypeCode: LEAVE_TYPE_CODE, used: 0, pending: 0, bonus: 0 });
 
 /** Add the month-by-month accrual to a stored row. `earned` is never stored:
- *  it is 1.5 points for every month since the balance started. */
+ *  it is 3 points for every month since the balance started. */
 export function withAccrual(row, employee = {}, asOf = todayISO()) {
   const bal = { ...blank((row && row.uid) || employee.id), ...(row || {}) };
   const accrual = accruedPoints({ dateHired: employee.dateHired, asOf });

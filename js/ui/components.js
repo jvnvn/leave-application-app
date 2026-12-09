@@ -1,7 +1,7 @@
 /* Reusable render helpers. All user text MUST pass through esc(). */
 import { esc } from "../core/dom.js";
 import { initials } from "../core/format.js";
-import { STATUS_LABEL } from "../core/constants.js";
+import { STATUS_LABEL, ACCRUAL_PER_MONTH } from "../core/constants.js";
 
 export function xIcon() {
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
@@ -25,7 +25,7 @@ export function leaveBalanceCard(bal = {}) {
   const pending = Number(bal.pending) || 0;
   const rem = Number.isFinite(bal.remaining) ? bal.remaining : earned - used - pending;
   const pct = earned > 0 ? Math.max(0, Math.min(100, (rem / earned) * 100)) : 0;
-  const perMonth = (bal.accrual && bal.accrual.perMonth) || 1.5;
+  const perMonth = (bal.accrual && bal.accrual.perMonth) || ACCRUAL_PER_MONTH;
   const month = bal.accrual && bal.accrual.months;
   return `<div class="card bal-hero">
     <div class="bal-hero-top"><span class="bal-hero-name">Leave Balance</span>
