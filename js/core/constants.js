@@ -90,6 +90,10 @@ export const RETIRED_LEAVE_TYPES = [
   ["other", "Other"],
 ];
 
+// What kind of leave the employee is taking. A label only: every kind draws
+// from the one Leave Balance, so "Unpaid" is not offered.
+export const LEAVE_KINDS = RETIRED_LEAVE_TYPES.filter(([code]) => code !== "unpaid");
+
 // Holiday kinds. Only regular/special suspend work; the rest are display-only.
 export const HOLIDAY_KIND_LABELS = {
   regular: "Regular holiday",

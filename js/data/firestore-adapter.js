@@ -251,7 +251,7 @@ export const firestoreAdapter = {
         if (balancePoints(bal, earned) < days) throw new Error("Insufficient leave balance");
       }
       const appRef = fsMod.doc(fsMod.collection(db, "leaveApplications"));
-      tx.set(appRef, { ...toDoc(application), workingDays: days, leaveTypeName: lt.name, status: "FOR_SUPERVISOR_REVIEW", submittedAt: new Date(), updatedAt: new Date() });
+      tx.set(appRef, { ...toDoc(application), workingDays: days, leaveTypeName: application.leaveKindName || lt.name, status: "FOR_SUPERVISOR_REVIEW", submittedAt: new Date(), updatedAt: new Date() });
       tx.set(fsMod.doc(fsMod.collection(db, "leaveApplications", appRef.id, SUBS.approvals)), { applicationId: appRef.id, step: "SUBMISSION", approverUid: application.uid, action: "SUBMITTED", comment: "Application submitted", timestamp: new Date() });
       if (!noBalance) {
         const nextBal = { uid: application.uid, leaveTypeCode: application.leaveTypeCode, used: bal.used || 0, pending: (bal.pending || 0) + days, bonus: bal.bonus || 0 };

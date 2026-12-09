@@ -4,10 +4,10 @@
 import { requireEmployee } from "../core/router.js";
 import { esc, qs, qsa, debounce, avatarColor, restrictInput } from "../core/dom.js";
 import { initials, daysLabel, displayDateTime } from "../core/format.js";
-import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication } from "../core/rules.js";
+import { calcWorkingDays, isCancellable, isNonWorkingHoliday, sexAllows, validateApplication } from "../core/rules.js";
 import { todayISO, monthGrid, monthLabel, addMonths, parseISODate } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH, HOLIDAY_KIND_LABELS } from "../core/constants.js";
+import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, LEAVE_KINDS, ACCRUAL_PER_MONTH, HOLIDAY_KIND_LABELS } from "../core/constants.js";
 import { signOut } from "../services/auth.js";
 import { myApplications, applicationDetail, submitLeave, cancelLeave, addDocument } from "../services/leaves.js";
 import { myBalances } from "../services/balances.js";
@@ -244,13 +244,15 @@ async function openDetail(id) {
 
 // ---------- WIZARD ----------
 function loadDraft() {
-  const blank = { leaveTypeCode: LEAVE_TYPE_CODE, startDate: "", endDate: "", emergencyName: "", emergencyRelationship: "", emergencyPhone: "", reason: "", documents: [] };
+  const blank = { leaveTypeCode: LEAVE_TYPE_CODE, leaveKind: "", startDate: "", endDate: "", emergencyName: "", emergencyRelationship: "", emergencyPhone: "", reason: "", documents: [] };
   // Drafts saved before the single balance may still name an old type.
   return { ...blank, ...(draftStore.loadDraft(user.uid) || {}), leaveTypeCode: LEAVE_TYPE_CODE };
 }
 function saveDraft(s) {
   draftStore.saveDraft(user.uid, s);
 }
+
+const kindName = (code) => (LEAVE_KINDS.find(([c]) => c === code) || [])[1] || "";
 
 function renderWizard() {
   const state = loadDraft();
@@ -271,6 +273,8 @@ function renderWizard() {
         today: todayISO(), holidays: holidaysCache,
       };
       const errs = validateApplication(draft);
+      if (!kindName(state.leaveKind)) errs.unshift("Choose the type of leave");
+      else if (!sexAllows(state.leaveKind, user.sex)) errs.unshift(`${kindName(state.leaveKind)} is not available for your profile`);
       if (days > 0 && days > (bal.remaining || 0)) errs.push(`Not enough leave balance: ${days} day${days === 1 ? "" : "s"} requested, ${bal.remaining || 0} points left`);
       return { days, lt, errs, valid: errs.length === 0 && days > 0 };
     };
@@ -280,7 +284,7 @@ function renderWizard() {
     const maxDate = `${+today.slice(0, 4) + 1}${today.slice(4)}`;
     const leftAfter = Math.round(((bal.remaining || 0) - days) * 100) / 100;
     const reviewHtml = ({ valid: ok, lt: type, errs: problems, days: n }) => ok
-      ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(type.name)}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} day${n === 1 ? "" : "s"})</dd><dt>Points used</dt><dd>${n}</dd><dt>Balance after</dt><dd><b>${leftAfter}</b> of ${bal.earned || 0}</dd></dl></div>`
+      ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(kindName(state.leaveKind))}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} day${n === 1 ? "" : "s"})</dd><dt>Points used</dt><dd>${n}</dd><dt>Balance after</dt><dd><b>${leftAfter}</b> of ${bal.earned || 0}</dd></dl></div>`
       : `<div class="card" style="padding:16px"><ul style="margin:0;padding-left:18px;color:var(--muted);font-size:14px">${(n <= 0 && state.startDate && state.endDate ? ["Selected range has 0 working days"] : problems).map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
     app.innerHTML = `
     <div class="wiz-head"><button class="icon-btn" id="wiz-back" aria-label="Back">←</button>
@@ -289,29 +293,36 @@ function renderWizard() {
       ${leaveBalanceCard(bal)}
       <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Every working day requested costs one point. ${esc(String(ACCRUAL_PER_MONTH))} points are added at the start of each month.</p>
     </div>
-    <div class="emp-sec"><p class="sec-label">2. Choose absence interval</p><div class="card" style="padding:16px">
+    <div class="emp-sec"><label class="sec-label" for="kind">2. Type of leave</label><div class="card" style="padding:16px">
+      <select class="field" id="kind">
+        <option value="" ${state.leaveKind ? "" : "selected"} disabled>Choose the type of leave</option>
+        ${LEAVE_KINDS.filter(([c]) => sexAllows(c, user.sex)).map(([c, n]) => `<option value="${esc(c)}" ${state.leaveKind === c ? "selected" : ""}>${esc(n)}</option>`).join("")}
+      </select>
+      <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Every type uses your Leave Balance points.</p>
+    </div></div>
+    <div class="emp-sec"><p class="sec-label">3. Choose absence interval</p><div class="card" style="padding:16px">
       <div class="date-row">
         <div><label class="sec-label" for="start">Start</label><input class="field" id="start" type="date" min="${esc(minDate)}" max="${esc(maxDate)}" value="${esc(state.startDate)}"></div>
         <div><label class="sec-label" for="end">End</label><input class="field" id="end" type="date" min="${esc(state.startDate || minDate)}" max="${esc(maxDate)}" value="${esc(state.endDate)}"></div>
       </div>
       <div class="days-live">${state.startDate && state.endDate ? `${days} working day${days === 1 ? "" : "s"}` : "Pick start and end dates"}</div>
     </div></div>
-    <div class="emp-sec"><p class="sec-label">3. Emergency callback contact</p><div class="card" style="padding:16px">
+    <div class="emp-sec"><p class="sec-label">4. Emergency callback contact</p><div class="card" style="padding:16px">
       <label class="sec-label" for="emg-name">Name</label><input class="field ow" id="emg-name" value="${esc(state.emergencyName)}" style="margin-bottom:10px">
       <label class="sec-label" for="emg-rel">Relationship</label><input class="field ow" id="emg-rel" value="${esc(state.emergencyRelationship)}" style="margin-bottom:10px">
       <label class="sec-label" for="emg-phone">Phone</label><input class="field" id="emg-phone" inputmode="tel" maxlength="18" placeholder="09171234567" value="${esc(state.emergencyPhone)}">
     </div></div>
-    <div class="emp-sec"><p class="sec-label">4. Detail reason and cover details</p>
+    <div class="emp-sec"><p class="sec-label">5. Detail reason and cover details</p>
       <textarea class="field ow" id="reason" aria-label="Reason for leave" maxlength="${(settingsCache && settingsCache.charLimit) || 500}">${esc(state.reason)}</textarea>
       <p style="font-size:12px;color:var(--muted)">Min 8 characters • Written: <span id="reason-count">${(state.reason || "").length}</span> letters</p></div>
-    <div class="emp-sec"><p class="sec-label">5. Supporting documents ${lt && lt.requiresDoc ? "(required)" : ""}</p><div class="card" style="padding:16px">
+    <div class="emp-sec"><p class="sec-label">6. Supporting documents ${lt && lt.requiresDoc ? "(required)" : ""}</p><div class="card" style="padding:16px">
       <p style="font-size:12px;color:var(--muted);margin:0 0 8px">PDF, JPG or PNG · max 700 KB each</p>
       <input type="file" id="doc-input" aria-label="Supporting documents" accept=".pdf,.jpg,.jpeg,.png" style="width:100%">
       <p id="doc-err" style="display:none;color:var(--danger);font-size:13px"></p>
       <p id="doc-busy" style="display:none;color:var(--indigo);font-size:13px">Uploading…</p>
       ${(state.documents || []).map((d, i) => `<div class="doc-row"><span class="ow" style="flex:1">${esc(d.fileName)}</span><button class="icon-btn danger" data-rmdoc="${i}" aria-label="Remove">${xIcon()}</button></div>`).join("")}
     </div></div>
-    <div class="emp-sec"><p class="sec-label">6. Review</p>
+    <div class="emp-sec"><p class="sec-label">7. Review</p>
       <div id="review-box">${reviewHtml({ valid, lt, errs, days })}</div>
       <div class="submit-wrap"><button class="btn btn-primary submit-btn" id="submit-btn" ${valid ? "" : "disabled"}>Submit Leave Application</button></div>
     </div>`;
@@ -324,6 +335,7 @@ function renderWizard() {
       const rel = read("#emg-rel"); if (rel !== undefined) state.emergencyRelationship = rel;
       const phone = read("#emg-phone"); if (phone !== undefined) state.emergencyPhone = phone;
       const reason = read("#reason"); if (reason !== undefined) state.reason = reason;
+      const kind = read("#kind"); if (kind !== undefined) state.leaveKind = kind;
     };
     const refreshSummary = () => {
       const v = currentValidation();
@@ -342,7 +354,7 @@ function renderWizard() {
     const restick = debounce(() => {
       syncFields(); saveDraft(state); refreshSummary();
     }, 250);
-    ["#start", "#end", "#emg-name", "#emg-rel", "#emg-phone", "#reason"].forEach((s) => {
+    ["#kind", "#start", "#end", "#emg-name", "#emg-rel", "#emg-phone", "#reason"].forEach((s) => {
       const n = qs(s);
       if (n) {
         n.addEventListener("input", restick);
@@ -387,7 +399,8 @@ function renderWizard() {
         const docs = state.documents || [];
         const { id } = await submitLeave({
           uid: user.uid, employeeName: user.name || "", department: user.department || "", position: user.position || "",
-          leaveTypeCode: LEAVE_TYPE_CODE, startDate: state.startDate, endDate: state.endDate,
+          leaveTypeCode: LEAVE_TYPE_CODE, leaveKind: state.leaveKind, leaveKindName: kindName(state.leaveKind),
+          startDate: state.startDate, endDate: state.endDate,
           reason: state.reason.trim(), emergencyName: state.emergencyName.trim(),
           emergencyRelationship: state.emergencyRelationship.trim(), emergencyPhone: state.emergencyPhone.trim(),
           details: {},

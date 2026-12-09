@@ -346,13 +346,15 @@ const out = await run(async () => {
     // is owned by the employee; rules previously demanded reviewer on create).
     const empApp = await leaves.submitLeave({
       uid: empUid, employeeName: "Emp Loyee", department: "Ops", position: "Staff",
-      leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-12-10", endDate: "2026-12-10",
+      leaveTypeCode: LEAVE_TYPE_CODE, leaveKind: "sick", leaveKindName: "Sick Leave", startDate: "2026-12-10", endDate: "2026-12-10",
       reason: "Personal errand day off", emergencyName: "Ana", emergencyRelationship: "Sibling",
       emergencyPhone: "+639170000000", details: {},
     }, []);
     t("employee submit works (ledger hold owned by employee)", (await repo.get("leaveApplications", empApp.id)).status === "FOR_SUPERVISOR_REVIEW");
     const empBal = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
     t("employee hold recorded in own balance", empBal.pending === 1);
+    const empAppDoc = await repo.get("leaveApplications", empApp.id);
+    t("chosen leave type saved and shown, points from the one balance", empAppDoc.leaveKind === "sick" && empAppDoc.leaveTypeName === "Sick Leave" && empAppDoc.leaveTypeCode === LEAVE_TYPE_CODE, JSON.stringify({ k: empAppDoc.leaveKind, n: empAppDoc.leaveTypeName }));
     await auth.signOut();
     // Supervisors give points to employees (monthly accrual still applies), never to themselves.
     await auth.signIn(sup2Email, "Sup23456");

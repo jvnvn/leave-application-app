@@ -53,7 +53,7 @@ try {
   const bal = await balanceFor(app.uid).catch(() => none);
   const c = credit(bal, app);
   const sig = settings.signatories || {};
-  const lt = app.leaveTypeCode;
+  const lt = app.leaveKind || app.leaveTypeCode;
   const det = app.details || {};
   const listed = TYPES.some(([c]) => c === lt);
   const rec = app.recommendation;
