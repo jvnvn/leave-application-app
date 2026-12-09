@@ -100,6 +100,13 @@ t("usernames: start with a letter or number, 4-30 chars, never a phone number", 
   assert.equal(rules.usernameEmail(" Ana_01 "), "ana_01@users.aurora-leave.invalid");
   assert.ok(rules.isUsernameEmail("ana_01@users.aurora-leave.invalid") && !rules.isUsernameEmail("ana@gmail.com"));
 });
+t("installed app version: ?apk= wins, old app counts as 0, browser is null", () => {
+  assert.equal(rules.installedApkCode("?apk=7", "", null), 7);
+  assert.equal(rules.installedApkCode("", "android-app://io.github.jvnvn.leaveapp/", null), 0);
+  assert.equal(rules.installedApkCode("", "https://jvnvn.github.io/x", "7"), 7);
+  assert.equal(rules.installedApkCode("", "https://google.com/", null), null);
+  assert.equal(rules.installedApkCode("?apk=abc", "", null), null);
+});
 t("past leave can be logged, up to one year back", () => {
   assert.deepEqual(validateApplication({ ...base, startDate: "2026-11-24", endDate: "2026-11-25" }), []);
   assert.ok(validateApplication({ ...base, startDate: "2025-11-27", endDate: "2025-11-27" }).includes("Dates must be within one year from today"));

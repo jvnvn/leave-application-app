@@ -1,6 +1,7 @@
 /* PWA glue: service worker registration + "install app" strip.
  * The strip only mounts on pages that render the employee column. */
 import { openModal } from "./ui/components.js";
+import { APP_CONFIG } from "./config.js";
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
@@ -82,3 +83,29 @@ window.addEventListener("appinstalled", () => {
 });
 
 if (isIosSafari()) mountStrip("ios");
+
+// Update pop-up inside the Android app when a newer APK is on downloads/.
+// "Later" hides it until the app is opened again.
+(function updatePrompt() {
+  let code = null;
+  try {
+    const v = sessionStorage.getItem("lms.apkCode");
+    code = v === null ? null : Number(v);
+    if (code === null || sessionStorage.getItem("lms.apkLater") === String(APP_CONFIG.apk.latestCode)) return;
+  } catch { return; }
+  if (code >= APP_CONFIG.apk.latestCode) return;
+  const show = () => {
+    openModal(`<h3 style="margin:0 0 8px">Update available</h3>
+      <p style="margin:0 0 6px">Version ${APP_CONFIG.apk.latestName} of Aurora Leave is ready.</p>
+      <p style="color:var(--muted);font-size:14px;margin:0 0 14px">Download it and tap Install. Your account and leave records stay as they are.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        <button class="btn btn-ghost" data-close id="upd-later">Later</button>
+        <a class="btn btn-primary" id="upd-now" href="download.html">Update now</a>
+      </div>`);
+    const later = document.getElementById("upd-later");
+    if (later) later.addEventListener("click", () => { try { sessionStorage.setItem("lms.apkLater", String(APP_CONFIG.apk.latestCode)); } catch { /* ignore */ } });
+  };
+  // Let the page draw first so the pop-up is not wiped by the page's own render.
+  if (document.readyState === "complete") setTimeout(show, 800);
+  else window.addEventListener("load", () => setTimeout(show, 800));
+})();

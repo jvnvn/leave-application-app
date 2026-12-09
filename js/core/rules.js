@@ -267,6 +267,19 @@ export function normalizePhone(s) {
   if (d.length === 10 && d.startsWith("9")) return "0" + d;
   return d;
 }
+/** Version code of the installed Android app, or null in a plain browser.
+ *  From 1.0.6 the app opens employee.html?apk=<versionCode>; older builds
+ *  only show up as an android-app:// referrer and count as 0. The first page
+ *  of the session decides; later pages keep the saved value. */
+export const APK_PACKAGE = "io.github.jvnvn.leaveapp";
+export function installedApkCode(search, referrer, saved) {
+  const q = new URLSearchParams(search || "").get("apk");
+  if (q && /^\d{1,6}$/.test(q)) return Number(q);
+  if (saved !== null && saved !== undefined && saved !== "") return Number(saved);
+  if (String(referrer || "").startsWith(`android-app://${APK_PACKAGE}`)) return 0;
+  return null;
+}
+
 /** Self-made sign-in names: 4-30 characters, lowercase letters, digits, dot
  *  or underscore, starting with a letter or digit. A name that reads as a
  *  mobile number (7-15 digits) is refused, since sign-in treats it as one. Firebase Auth needs an email, so a username signs in with a

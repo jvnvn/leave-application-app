@@ -4,6 +4,8 @@
  * Run locally with any static server:  python3 -m http.server 8000
  * or:  npx serve .
  */
+import { installedApkCode } from "./core/rules.js";
+
 export const APP_CONFIG = {
   appName: "Leave Management System",
   version: "1.1.0",
@@ -34,6 +36,9 @@ export const APP_CONFIG = {
     url: "https://aurora-leave-push.jakearimbuyutan.workers.dev/notify",
     vapidPublicKey: "BCiS8GSBXDI3v2Z3qwhZQAO0nxR6q5eRNxop3R8A8DFXreP1GDMl1Z55fqUHkuJLU-3h06ICjZAUfxBmLysIrtM",
   },
+  // Newest Android app on downloads/. Bump with every APK build: the app
+  // shows an update pop-up when the installed one is older.
+  apk: { latestCode: 7, latestName: "1.0.6" },
   // ?emulator=1|0 connects/disconnects the Firestore/Auth adapters to local
   // emulators. Resolved (and persisted for the tab) below from the URL.
   emulator: {
@@ -65,4 +70,8 @@ try {
     try { window.sessionStorage.setItem(MODE_KEY, JSON.stringify({ emulator })); } catch { /* storage blocked */ }
   }
   APP_CONFIG.useEmulator = emulator;
+  // Remember which APK opened this session before any redirect drops ?apk=.
+  const APK_KEY = "lms.apkCode";
+  const code = installedApkCode(location.search, document.referrer, window.sessionStorage.getItem(APK_KEY));
+  if (code !== null) window.sessionStorage.setItem(APK_KEY, String(code));
 } catch { /* non-browser (tests) */ }
