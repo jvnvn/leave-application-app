@@ -577,6 +577,10 @@ try {
         <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px">${notifOnBtn()}<button class="btn btn-primary" id="notif-ok">OK</button></div>`);
       qs("#notif-ok").onclick = () => closeOverlays();
       qsa("[data-notif-on]").forEach((b) => (b.onclick = askPhoneNotify));
+      // Points and decisions change the balance: redraw pages that show it.
+      // The pop-up sits outside #app, so it stays open.
+      if (seen && tab === "home") renderHome().catch(() => {});
+      else if (seen && tab === "me") renderProfile().catch(() => {});
     }
     if (seen) fresh.filter((n) => !POP_KINDS[n.title]).forEach((n) => toast(`🔔 ${n.title}${n.body ? " — " + n.body : ""}`, "info"));
     seen = new Set(rows.map((n) => n.id));
