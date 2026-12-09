@@ -7,8 +7,7 @@ export async function getSettings() {
   const s = await repo.get("settings", "app");
   cache = {
     orgName: "", office: "", salaryVisible: false, charLimit: 500,
-    cancellationPolicy: "", workflowVacation: "hr_only",
-    workflowDefault: "hr_supervisor_final", uploadMaxMb: 5,
+    cancellationPolicy: "", workflowDefault: "hr_supervisor_final", uploadMaxMb: 5,
     notifEnabled: true, signatories: {}, ...(s || {}),
   };
   return cache;

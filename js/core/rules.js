@@ -2,7 +2,7 @@
  * All functions are timezone-safe: dates are "YYYY-MM-DD" strings compared
  * lexicographically or via core/dates.js component constructors. */
 
-import { MULTI_STEP_CODES } from "./constants.js";
+import { ACCRUAL_PER_MONTH, BALANCE_START_MONTH, LEAVE_TYPE_CODE } from "./constants.js";
 
 export const TRANSITIONS = {
   DRAFT: ["PENDING", "CANCELLED"],
@@ -185,14 +185,50 @@ export function validPassword(pw) {
   return typeof pw === "string" && pw.length >= 8;
 }
 
-/** Leave types that draw from a credit balance. A type's maxDays is a
- * per-request cap, not a balance, so it must not decide this. */
-export const BALANCE_CODES = ["vacation", "sick", "spl"];
+/** The single balance every new application draws from. */
+export const BALANCE_CODES = [LEAVE_TYPE_CODE];
+/** Balances the retired types still hold for their undecided applications. */
+export const LEGACY_BALANCE_CODES = ["vacation", "sick", "spl"];
 export function usesBalance(leaveTypeCode) {
-  return BALANCE_CODES.includes(leaveTypeCode);
+  return BALANCE_CODES.includes(leaveTypeCode) || LEGACY_BALANCE_CODES.includes(leaveTypeCode);
 }
 
-/** Leave types limited by sex. An unset sex allows every type. */
+/** "YYYY-MM-DD" or "YYYY-MM" -> "YYYY-MM"; empty when unreadable. */
+export function monthOf(iso) {
+  const s = String(iso || "").slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(s) ? s : "";
+}
+
+/** Inclusive month count: Dec -> Dec is 1, Dec -> Feb is 3. */
+export function monthsBetween(fromMonth, toMonth) {
+  const from = monthOf(fromMonth);
+  const to = monthOf(toMonth);
+  if (!from || !to) return 0;
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  return Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
+}
+
+/** Accrual starts with the rollout month, or the hire month for later hires. */
+export function accrualStartMonth(dateHired) {
+  const hired = monthOf(dateHired);
+  return hired && hired > BALANCE_START_MONTH ? hired : BALANCE_START_MONTH;
+}
+
+/** Points earned so far. 1.5 per month, the first month included.
+ *  `asOf` is a "YYYY-MM-DD" date; the month is what matters. */
+export function accruedPoints({ dateHired, asOf } = {}) {
+  const startMonth = accrualStartMonth(dateHired);
+  const months = monthsBetween(startMonth, asOf);
+  return { startMonth, months, earned: months * ACCRUAL_PER_MONTH, perMonth: ACCRUAL_PER_MONTH };
+}
+
+/** remaining = monthly accrual + HR bonus - used - pending */
+export function balancePoints(bal = {}, earned = 0) {
+  return (earned || 0) + (bal.bonus || 0) - (bal.used || 0) - (bal.pending || 0);
+}
+
+/** Leftover sex rules for the retired types; the single balance allows all. */
 export const FEMALE_ONLY = ["maternity", "magna_carta"];
 export const MALE_ONLY = ["paternity"];
 export function sexAllows(leaveTypeCode, sex) {
@@ -231,24 +267,21 @@ export function remaining(earned, used, pending) {
 }
 
 export function workflowFor(leaveTypeCode, settings) {
-  if (MULTI_STEP_CODES.has(leaveTypeCode)) return "multi_step";
-  if (leaveTypeCode === "vacation") return (settings && settings.workflowVacation) || "hr_only";
+  void leaveTypeCode;
   return (settings && settings.workflowDefault) || "hr_supervisor_final";
 }
 
 /**
  * Validate a leave application draft. Returns an array of error strings.
  * draft: { startDate, endDate, reason, emergencyName, emergencyPhone,
- *          leaveType: {code, requiresDoc}, details, documents, charLimit }
+ *          leaveType: {code, requiresDoc}, documents, charLimit, today, holidays }
  */
 export function validateApplication(draft) {
   const errs = [];
   if (!draft.startDate || !draft.endDate) errs.push("Start and end dates required");
   else if (draft.endDate < draft.startDate) errs.push("End date cannot be before start date");
   else if (draft.today) {
-    // Sick leave is filed on return, so only it may start in the past.
-    const code0 = draft.leaveType && draft.leaveType.code;
-    if (code0 !== "sick" && draft.startDate < draft.today) errs.push("Start date cannot be in the past");
+    if (draft.startDate < draft.today) errs.push("Start date cannot be in the past");
     const [y, m, d] = draft.today.split("-");
     if (draft.endDate > `${+y + 1}-${m}-${d}`) errs.push("Dates must be within one year from today");
     const off = (iso) => { const w = dayOfWeek(iso); return w === 0 || w === 6 || (draft.holidays || []).includes(iso); };
@@ -265,20 +298,6 @@ export function validateApplication(draft) {
   }
   if (!draft.emergencyName || !draft.emergencyName.trim()) errs.push("Emergency contact name required");
   if (!isPhoneNumber(draft.emergencyPhone)) errs.push("Emergency phone must be 7 to 15 digits, numbers only");
-  if (draft.leaveType && !sexAllows(draft.leaveType.code, draft.sex)) errs.push("This leave type is not available for your sex on record");
-  const code = draft.leaveType && draft.leaveType.code;
-  const det = draft.details || {};
-  if (code === "vacation" || code === "spl") {
-    if (!det.location) errs.push("Choose Within the Philippines or Abroad");
-    if (det.location === "abroad" && !det.country) errs.push("Country required for abroad");
-  }
-  if (code === "sick") {
-    if (!det.care_type) errs.push("Choose Hospital or Out Patient");
-    if (!det.illness) errs.push("Illness/reason required");
-  }
-  if (code === "magna_carta" && !det.illness) errs.push("Illness required");
-  if (code === "study" && !det.purpose) errs.push("Study purpose required");
-  if (code === "other" && !det.specify) errs.push("Please specify the leave type");
   if (draft.leaveType && draft.leaveType.requiresDoc && !(draft.documents && draft.documents.length))
     errs.push("Supporting document is required for this leave type");
   return errs;

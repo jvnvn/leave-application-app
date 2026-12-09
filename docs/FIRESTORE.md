@@ -8,7 +8,7 @@ points.
 
 > There is no backend. **The security rules (`firestore.rules`) are the real
 > security layer.** They were verified against the Firestore emulator
-> (38-check end-to-end, see "What was tested"). Re-verify after any rule edit.
+> (88-check end-to-end, see "What was tested"). Re-verify after any rule edit.
 
 ## 0. Console steps (manual, ~10 minutes)
 
@@ -34,8 +34,12 @@ Do this in the console:
 ## 2. Reference data (in-app, once)
 
 Sign in as the sys_admin → **Settings → Seed reference data**.
-Idempotent; creates leave types (14), PH 2026 holidays (20 non-working + 13 working), departments,
-`settings/app`. It NEVER creates users or passwords.
+Idempotent; creates the single active **Leave Balance** type plus the 14
+retired types (kept inactive so historical applications keep their names),
+PH 2026 holidays (20 non-working + 13 working), departments, `settings/app`.
+It NEVER creates users or passwords. The **Leave Balance** earns 1.5 points
+per month from `BALANCE_START_MONTH` in `js/core/constants.js`; `earned` is
+derived at read time, never stored.
 
 ## 3. Emulator testing (recommended before every deploy)
 
@@ -75,10 +79,9 @@ project.
   `pendingProfiles/{token}` (profile waiting for pickup) + `invites/{token}`.
 - Redemption (`invite.html?token=…`): the invitee calls
   `createUserWithEmailAndPassword`, writes their own `users/{uid}` (rules
-  check uid match + email match + invite token), seeds their own starter
-  balances (vacation 25 / sick 15 / spl 5 — exact values enforced by rules),
-  then burns the invite. Invite links are unguessable; `get` is public,
-  `list` is HR-only.
+  check uid match + email match + invite token), seeds their one zero
+  `leave_balance` row (rules enforce exact shape), then burns the invite.
+  Invite links are unguessable; `get` is public, `list` is HR-only.
 - Forgot password: Auth's `sendPasswordResetEmail` + an HR-visible request
   (Invites & Resets section). HR "set password" sends a reset email —
   nothing secret is ever written to Firestore (`password` fields don't exist
@@ -113,9 +116,10 @@ timestamps are ISO strings in-app, Timestamps in Firestore.
 ## 7. Rules summary (`firestore.rules`)
 
 - Employees: CRUD own applications (PENDING only at create); read own
-  balances/docs/notices; no user listing; no earned-credit writes
-  (`earned` changes are HR-only — reviewers/owners may move only
-  pending/used, which the approve/cancel transactions rely on).
+  balances/docs/notices; no user listing; no credit writes. `earned` is
+  derived, so a stored legacy value is locked; reviewers/owners may move only
+  pending/used, and only HR changes `bonus`. `leave_balance` rows are created
+  zeroed (used 0, bonus 0) by the owner or HR.
 - Reviewers (supervisor+): status transitions along the allowed machine,
   read team applications/balances/docs, confirm deletions (never their own
   request — enforced in `repo`, four-eyes).
@@ -140,19 +144,19 @@ firebase deploy --only hosting
 filters need no entry. If you add a new `where`+`orderBy` combo and see a
 "missing index" error, add it there and redeploy.
 
-## 9. What was tested (emulator, 67/67 green)
+## 9. What was tested (emulator, 88/88 green)
 
 `tests/e2e-firestore.mjs` (headless Chromium, real app modules):
-admin sign-in → seed (14 types / 33 holidays / settings) → invite →
+admin sign-in → seed (1 active type + 14 retired / 33 holidays / settings) → invite →
 pre-auth invite readable, **no users doc before redeem** → redeem creates
-Auth user + matching `users/{uid}` + burned invite + 3 starter balances →
+Auth user + matching `users/{uid}` + burned invite + 1 zero starter balance →
 login → submit with attachment (base64 round-trip) → hold in pending →
 detail shows approval + document → HR notified → **supervisor balance
 write denied**, admin control write works → reject-without-comment refused
 → approve moves pending→used → reject releases hold → cancel releases
 hold → reset flow → deletion request → self-confirm refused → second
 supervisor confirms → account + balances gone → **employee cannot read
-another's application / touch earned / list users** → audit log contains
+another's application / touch credits / list users** → audit log contains
 all five lifecycle actions → **data survives page reload** → **emulator
 choice survives redirects** → **retired ?backend=local is inert** → **stale
 cached session cleared on firestore boot**.

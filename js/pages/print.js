@@ -7,6 +7,7 @@ import { applicationDetail } from "../services/leaves.js";
 import { APP_CONFIG } from "../config.js";
 import { esc, qs } from "../core/dom.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
+import { LEAVE_TYPE_CODE } from "../core/constants.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
 
 installGlobalHandlers();
@@ -32,11 +33,11 @@ const TYPES = [
   ["adoption", "Adoption Leave", "R.A. No. 8552"],
 ];
 
-/** 7.A columns: before / this application / after, for VL and SL. */
-function credit(bal, code, app) {
-  const counted = app.leaveTypeCode === code && ["FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL", "PENDING", "UNDER_REVIEW", "APPROVED"].includes(app.status);
+/** 7.A columns: earned before / this application / after, single balance. */
+function credit(bal, app) {
+  const counted = app.leaveTypeCode === LEAVE_TYPE_CODE && ["FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL", "PENDING", "UNDER_REVIEW", "APPROVED"].includes(app.status);
   const less = counted ? app.workingDays || 0 : 0;
-  return { earned: bal.remaining + less, less, balance: bal.remaining };
+  return { earned: (bal.remaining || 0) + less, less, balance: bal.remaining || 0 };
 }
 
 try {
@@ -49,9 +50,8 @@ try {
   if (me.role === "employee" && app.uid !== me.uid) throw new Error("Not found");
   const settings = await getSettings();
   const none = { earned: 0, used: 0, pending: 0, remaining: 0 };
-  const [vl, sl] = await Promise.all(["vacation", "sick"].map((c) => balanceFor(app.uid, c).catch(() => none)));
-  const v = credit(vl, "vacation", app);
-  const s = credit(sl, "sick", app);
+  const bal = await balanceFor(app.uid).catch(() => none);
+  const c = credit(bal, app);
   const sig = settings.signatories || {};
   const lt = app.leaveTypeCode;
   const det = app.details || {};
@@ -106,10 +106,10 @@ try {
     <tr><th colspan="3">7. DETAILS OF ACTION ON APPLICATION</th></tr>
     <tr><td><b>7.A CERTIFICATION OF LEAVE CREDITS</b>
         <div style="text-align:center;margin:4px 0">As of ${line(new Date().toISOString().slice(0, 10))}</div>
-        <table class="credits"><tr><th></th><th>Vacation Leave</th><th>Sick Leave</th></tr>
-          <tr><td><i>Total Earned</i></td><td>${v.earned}</td><td>${s.earned}</td></tr>
-          <tr><td><i>Less this application</i></td><td>${v.less || ""}</td><td>${s.less || ""}</td></tr>
-          <tr><td><i>Balance</i></td><td>${v.balance}</td><td>${s.balance}</td></tr></table>
+        <table class="credits"><tr><th></th><th>Leave Balance (points)</th></tr>
+          <tr><td><i>Total Earned</i></td><td>${c.earned}</td></tr>
+          <tr><td><i>Less this application</i></td><td>${c.less || ""}</td></tr>
+          <tr><td><i>Balance</i></td><td>${c.balance}</td></tr></table>
         <div class="sig"><div class="sig-name">${esc(sig.hrmo || "")}</div>(Authorized Officer)</div></td>
       <td colspan="2"><b>7.B RECOMMENDATION</b>
         <div class="opt">${box(rec ? rec.decision === "approval" : approved)} For approval</div>

@@ -1,8 +1,8 @@
-/* Seed: reference data. Idempotent — safe to re-run. Mirrors the old
- * server.js seed() (14 leave types, PH 2026 holidays, default settings)
- * mapped onto the Firestore collection design. Reference data only — it
- * NEVER creates users or passwords; Firebase Auth hashes passwords
- * server-side. */
+/* Seed: reference data. Idempotent — safe to re-run. One leave balance
+ * (1.5 points a month) replaces the old per-type leave credits; the retired
+ * types stay as inactive rows so historical applications keep their names. */
+import { ACCRUAL_PER_MONTH, BALANCE_START_MONTH, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, RETIRED_LEAVE_TYPES } from "../core/constants.js";
+
 export function seedBundle() {
   return {
     departments: [
@@ -23,20 +23,15 @@ export function seedBundle() {
       { id: "mdrrmo", name: "Municipal Disaster Risk Reduction and Management Office" },
     ],
     leaveTypes: [
-      { code: "vacation", name: "Vacation Leave", active: true, requiresDoc: false, maxDays: 0, description: "" },
-      { code: "sick", name: "Sick Leave", active: true, requiresDoc: true, maxDays: 0, description: "" },
-      { code: "maternity", name: "Maternity Leave", active: true, requiresDoc: true, maxDays: 105, description: "R.A. No. 11210" },
-      { code: "paternity", name: "Paternity Leave", active: true, requiresDoc: false, maxDays: 7, description: "R.A. No. 8187" },
-      { code: "spl", name: "Special Privilege Leave", active: true, requiresDoc: false, maxDays: 3, description: "" },
-      { code: "solo_parent", name: "Solo Parent Leave", active: true, requiresDoc: false, maxDays: 7, description: "R.A. No. 8972" },
-      { code: "study", name: "Study Leave", active: true, requiresDoc: false, maxDays: 6, description: "CSC MC No. 21, s. 2004" },
-      { code: "vawc", name: "10-Day VAWC Leave", active: true, requiresDoc: false, maxDays: 10, description: "R.A. No. 9262" },
-      { code: "rehab", name: "Rehabilitation Privilege", active: true, requiresDoc: false, maxDays: 0, description: "CSC MC No. 6, s. 2006" },
-      { code: "magna_carta", name: "Special Leave Benefits for Women", active: true, requiresDoc: true, maxDays: 60, description: "R.A. No. 9710" },
-      { code: "calamity", name: "Special Emergency / Calamity Leave", active: true, requiresDoc: false, maxDays: 5, description: "CSC MC No. 2, s. 2012" },
-      { code: "adoption", name: "Adoption Leave", active: true, requiresDoc: false, maxDays: 0, description: "R.A. No. 8552" },
-      { code: "unpaid", name: "Unpaid Leave", active: true, requiresDoc: false, maxDays: 0, description: "No balance" },
-      { code: "other", name: "Other", active: true, requiresDoc: false, maxDays: 0, description: "No balance" },
+      {
+        code: LEAVE_TYPE_CODE,
+        name: LEAVE_TYPE_NAME,
+        active: true,
+        requiresDoc: false,
+        maxDays: 0,
+        description: `${ACCRUAL_PER_MONTH} points earned every month starting ${BALANCE_START_MONTH}. One point is one working day.`,
+      },
+      ...RETIRED_LEAVE_TYPES.map(([code, name]) => ({ code, name, active: false, requiresDoc: false, maxDays: 0, description: "Retired: replaced by Leave Balance" })),
     ],
     holidays: [
       // Regular holidays (non-working): Proclamation 1006 + Eid proclamations
@@ -84,7 +79,6 @@ export function seedBundle() {
       salaryVisible: false,
       charLimit: 500,
       cancellationPolicy: "Employees may cancel DRAFT, PENDING or UNDER_REVIEW applications.",
-      workflowVacation: "hr_only",
       workflowDefault: "hr_supervisor_final",
       uploadMaxMb: 5,
       notifEnabled: true,

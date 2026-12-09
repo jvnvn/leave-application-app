@@ -5,15 +5,15 @@ import { esc, qs, qsa, debounce, restrictInput } from "../core/dom.js";
 import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL } from "../core/constants.js";
-import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, BALANCE_CODES, yearlyLeaveSummary } from "../core/rules.js";
+import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME } from "../core/constants.js";
+import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword } from "../services/auth.js";
 import { allApplications, applicationDetail, myApplications, deleteApplications } from "../services/leaves.js";
-import { allBalances, allTransactions, transactions, adjust } from "../services/balances.js";
+import { allBalances, allTransactions, transactions, adjust, balanceFor, withAccrual } from "../services/balances.js";
 import { review, pendingQueue, recommend } from "../services/approvals.js";
 import { listEmployees, getEmployee, saveEmployee, setStatus, listDepartments, inviteEmployee, inviteLink, repairInviteEmail } from "../services/employees.js";
 import { listHolidays, saveHoliday, removeHoliday } from "../services/holidays.js";
-import { listLeaveTypes, saveLeaveType, createLeaveType, removeLeaveType } from "../services/leaveTypes.js";
+import { listLeaveTypes } from "../services/leaveTypes.js";
 import { listAudit } from "../services/audit.js";
 import { getSettings, saveSettings } from "../services/settings.js";
 import { emailConfigured, sendInviteEmail } from "../services/email.js";
@@ -290,12 +290,8 @@ async function vReview(id) {
   const d = await applicationDetail(id);
   if (seq !== navSeq) return;
   if (!d) { view.innerHTML = emptyState("🔍", "Not found"); return; }
-  // Balance snapshot via known-ID gets (reviewers can't run cross-user lists).
-  const bals = (
-    await Promise.all(
-      ["vacation", "sick", "spl"].map((code) => repo.get("leaveBalances", `${d.uid}_${code}`).catch(() => null))
-    )
-  ).filter(Boolean);
+  // Balance snapshot via the known balance id (reviewers can't list balances).
+  const bal = await balanceFor(d.uid).catch(() => null);
   if (seq !== navSeq) return;
   const own = d.uid === user.uid;
   const actions = own ? [] : reviewActionsFor(user.role, d.status);
@@ -323,8 +319,8 @@ async function vReview(id) {
       <dl class="kv"><dt>Department</dt><dd class="ow">${esc(d.department || "")}</dd><dt>Position</dt><dd class="ow">${esc(d.position || "")}</dd>
       <dt>Reason</dt><dd class="ow">${esc(d.reason || "")}</dd><dt>Emergency</dt><dd class="ow">${esc(d.emergencyName || "")} ${esc(d.emergencyPhone || "")}</dd>
       ${Object.entries(d.details || {}).map(([k, v]) => `<dt class="ow">${esc(k)}</dt><dd class="ow">${esc(String(v))}</dd>`).join("")}</dl>
-      <h4>Balance snapshot</h4><div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th></tr></thead>
-      <tbody>${bals.map((b) => `<tr><td>${esc(b.leaveTypeCode)}</td><td>${b.earned}</td><td>${b.used}</td><td>${b.pending}</td><td><b>${b.earned - b.used - b.pending}</b></td></tr>`).join("")}</tbody></table></div>
+      <h4>Leave Balance</h4><div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th></tr></thead>
+      <tbody>${bal ? `<tr><td>${esc(bal.leaveTypeName || LEAVE_TYPE_NAME)}</td><td>${bal.earned}</td><td>${bal.used}</td><td>${bal.pending}</td><td><b>${bal.remaining}</b></td></tr>` : `<tr><td colspan="5">No balance yet</td></tr>`}</tbody></table></div>
       <h4>Documents</h4><p>${(d.documents || []).map((x) => `<button class="btn btn-ghost btn-sm doc-open" data-path="${esc(x.path || "")}">${esc(x.fileName || "file")}</button>`).join(" ") || "—"}</p>
       <h4>Approval timeline</h4>${timelineHtml(d.approvals)}
       ${recHtml}
@@ -443,8 +439,8 @@ async function vEmpYear({ uid, year = +todayISO().slice(0, 4) }) {
   const seq = navSeq;
   qs("#sec-title").textContent = "Employee leave summary";
   view.innerHTML = `<div class="card panel">${skeletonList(4)}</div>`;
-  const [emp, apps, holidays, types] = await Promise.all([
-    getEmployee(uid), myApplications(uid, "history", 1000), listHolidays(1000), listLeaveTypes(),
+  const [emp, apps, holidays] = await Promise.all([
+    getEmployee(uid), myApplications(uid, "history", 1000), listHolidays(1000),
   ]);
   if (seq !== navSeq) return;
   const today = todayISO();
@@ -456,10 +452,6 @@ async function vEmpYear({ uid, year = +todayISO().slice(0, 4) }) {
     year, fromISO, toISO, apps,
     holidayISOs: holidays.filter((h) => isNonWorkingHoliday(h.kind)).map((h) => h.date || h.id),
   });
-  const nameOf = { vacation: "Vacation", sick: "Sick" };
-  for (const x of [...apps.map((r) => ({ code: r.leaveTypeCode, name: r.leaveTypeName })), ...types]) if (x.name) nameOf[x.code] = x.name;
-  // Vacation and sick always; any other type only when used this year.
-  const cols = [...new Set(["vacation", "sick", ...Object.keys(totals.byType)])];
   const thisYear = +today.slice(0, 4);
   const firstYear = Math.max(2000, Math.min(+hired.slice(0, 4) || thisYear - 5, year));
   const years = [];
@@ -478,14 +470,13 @@ async function vEmpYear({ uid, year = +todayISO().slice(0, 4) }) {
       <dt>Counted</dt><dd>${fromISO <= toISO ? `${esc(fromISO)} to ${esc(toISO)}` : "Not started in this year"}</dd>
     </dl>
     <div class="stat-grid">
-      ${cols.map((c) => `<div class="card stat-card"><div class="stat-num">${totals.byType[c] || 0}</div><div class="stat-lbl ow">${esc(nameOf[c] || c)}</div></div>`).join("")}
-      <div class="card stat-card"><div class="stat-num">${totals.total}</div><div class="stat-lbl">Total leave</div></div>
+      <div class="card stat-card"><div class="stat-num">${totals.total}</div><div class="stat-lbl">Leave taken</div></div>
       <div class="card stat-card"><div class="stat-num">${totals.worked}</div><div class="stat-lbl">Worked days</div></div>
     </div>
     <div class="table-scroll"><table class="data"><thead><tr><th>Month</th>
-      ${cols.map((c) => `<th style="text-align:center">${esc(nameOf[c] || c)}</th>`).join("")}<th style="text-align:center">Total leave</th><th style="text-align:center">Worked days</th></tr></thead>
-      <tbody>${months.map((m, i) => `<tr><th scope="row">${MONTHS[i]}</th>${cols.map((c) => cell(m.byType[c])).join("")}${cell(m.total)}${cell(m.worked)}</tr>`).join("")}</tbody>
-      <tfoot><tr><th scope="row">Total</th>${cols.map((c) => cell(totals.byType[c])).join("")}${cell(totals.total)}${cell(totals.worked)}</tr></tfoot>
+      <th style="text-align:center">Leave taken</th><th style="text-align:center">Worked days</th></tr></thead>
+      <tbody>${months.map((m, i) => `<tr><th scope="row">${MONTHS[i]}</th>${cell(m.total)}${cell(m.worked)}</tr>`).join("")}</tbody>
+      <tfoot><tr><th scope="row">Total</th>${cell(totals.total)}${cell(totals.worked)}</tr></tfoot>
     </table></div>
     <p style="color:var(--muted);font-size:13px;margin-top:8px">Only approved leave counts. Worked days are Monday-Friday working days from the start date up to today, minus holidays and leave.</p>
   </div>`;
@@ -586,78 +577,78 @@ async function empModal(id, reload) {
 
 async function vBals(uidFilter) {
   const seq = navSeq;
-  view.innerHTML = `<div class="card panel"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="flex:1;margin:0">Leave balances</h3>
+  view.innerHTML = `<div class="card panel"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="flex:1;margin:0">Leave Balances</h3>
       ${can(user, "balances.adjust") ? `<button class="btn btn-primary btn-sm" id="extra-btn">Add credits for extra work</button>` : ""}</div>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Every employee earns 1.5 points at the start of each month. One point is one working day.</p>
     <div class="filter-row" style="margin-top:12px">
       <input class="field" id="b-search" placeholder="Search employee or ID no." aria-label="Search employee">
-      <select class="field" id="b-type" aria-label="Leave type"><option value="">All types</option>${BALANCE_CODES.map((c) => `<option>${c}</option>`).join("")}</select>
-      <select class="field" id="b-left" aria-label="Remaining"><option value="">Any remaining</option><option value="none">No credits left</option><option value="low">5 days or fewer</option></select>
+      <select class="field" id="b-left" aria-label="Remaining"><option value="">Any remaining</option><option value="none">No points left</option><option value="low">5 points or fewer</option></select>
     </div><div id="bals-out">${skeletonList(3)}</div></div>
     <div class="card panel"><div id="tx-head"><h3>Transaction history</h3></div><div id="tx-out">${skeletonList(2)}</div></div>`;
-  const bals = await allBalances();
-  const emps = await listEmployees();
+  const [stored, emps] = await Promise.all([allBalances(), listEmployees()]);
   if (seq !== navSeq) return;
   const names = new Map(emps.map((e) => [e.id, e.name]));
   const empNo = new Map(emps.map((e) => [e.id, e.employeeNo || ""]));
+  const raw = new Map(stored.filter((b) => b.leaveTypeCode === LEAVE_TYPE_CODE).map((b) => [b.uid, b]));
+  const bals = emps.map((e) => withAccrual(raw.get(e.id), e)).sort((a, b) => (names.get(a.uid) || "").localeCompare(names.get(b.uid) || ""));
+  const txUidOf = (b) => b.uid;
   const drawBals = () => {
-  const q = qs("#b-search").value.trim().toLowerCase();
-  const type = qs("#b-type").value;
-  const left = qs("#b-left").value;
-  const rows = (uidFilter ? bals.filter((b) => b.uid === uidFilter) : bals).filter((b) => {
-    const rem = b.earned - b.used - b.pending;
-    return (!q || `${names.get(b.uid) || ""} ${empNo.get(b.uid)}`.toLowerCase().includes(q))
-      && (!type || b.leaveTypeCode === type)
-      && (left !== "none" || rem <= 0) && (left !== "low" || rem <= 5);
-  }).sort((a, b) => (names.get(a.uid) || "").localeCompare(names.get(b.uid) || "") || a.leaveTypeCode.localeCompare(b.leaveTypeCode));
-  qs("#bals-out").innerHTML = rows.length ? `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th></th></tr></thead>
-    <tbody>${rows.map((b) => `<tr><td data-th="Employee" class="ow">${esc(names.get(b.uid) || b.uid)}</td><td data-th="Type">${esc(b.leaveTypeCode)}</td>
-      <td data-th="Earned">${b.earned}</td><td data-th="Used">${b.used}</td><td data-th="Pending">${b.pending}</td>
-      <td data-th="Remaining"><b>${b.earned - b.used - b.pending}</b></td>
-      <td>${can(user, "balances.adjust") ? `<button class="btn btn-ghost btn-sm" data-adj="${esc(b.uid)}|${esc(b.leaveTypeCode)}">Adjust</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No balances match.</p>`;
-  qsa("[data-adj]", view).forEach((b) => (b.onclick = () => {
-    const [uid, code] = b.dataset.adj.split("|");
-    openModal(`<h3>Adjust ${esc(code)}</h3><label class="sec-label">Delta (e.g. 2 or -1)</label>
-      <input class="field" id="adj-d" type="number" style="margin-bottom:8px"><label class="sec-label">Reason (required)</label>
-      <input class="field ow" id="adj-r" style="margin-bottom:12px">
-      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="adj-go">Apply</button></div>`);
-    qs("#adj-go").onclick = async () => {
-      try {
-        await adjust(uid, code, Number(qs("#adj-d").value), qs("#adj-r").value, user);
-        toast("Balance adjusted", "success");
-        closeOverlays();
-        vBals(uidFilter);
-      } catch (err) { toast(err.message, "error"); }
-    };
-  }));
+    const q = qs("#b-search").value.trim().toLowerCase();
+    const left = qs("#b-left").value;
+    const rows = (uidFilter ? bals.filter((b) => b.uid === uidFilter) : bals).filter((b) => {
+      const rem = b.remaining;
+      return (!q || `${names.get(b.uid) || ""} ${empNo.get(b.uid)}`.toLowerCase().includes(q))
+        && (left !== "none" || rem <= 0) && (left !== "low" || rem <= 5);
+    });
+    qs("#bals-out").innerHTML = rows.length ? `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Employee</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th></th></tr></thead>
+      <tbody>${rows.map((b) => `<tr><td data-th="Employee" class="ow">${esc(names.get(b.uid) || b.uid)}</td>
+        <td data-th="Earned">${b.earned}</td><td data-th="Used">${b.used}</td><td data-th="Pending">${b.pending}</td>
+        <td data-th="Remaining"><b>${b.remaining}</b></td>
+        <td>${can(user, "balances.adjust") ? `<button class="btn btn-ghost btn-sm" data-adj="${esc(b.uid)}">Adjust</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No balances match.</p>`;
+    qsa("[data-adj]", view).forEach((btn) => (btn.onclick = () => {
+      const uid = btn.dataset.adj;
+      openModal(`<h3>Adjust Leave Balance</h3><p class="muted" style="font-size:13px">${esc(names.get(uid) || uid)}</p>
+        <label class="sec-label">Change in points (e.g. 2 or -1)</label>
+        <input class="field" id="adj-d" type="number" step="0.5" style="margin-bottom:8px"><label class="sec-label">Reason (required)</label>
+        <input class="field ow" id="adj-r" style="margin-bottom:12px">
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="adj-go">Apply</button></div>`);
+      qs("#adj-go").onclick = async () => {
+        try {
+          await adjust(uid, LEAVE_TYPE_CODE, Number(qs("#adj-d").value), qs("#adj-r").value, user);
+          toast("Balance adjusted", "success");
+          closeOverlays();
+          vBals(uidFilter);
+        } catch (err) { toast(err.message, "error"); }
+      };
+    }));
   };
-  ["#b-search", "#b-type", "#b-left"].forEach((sel) => qs(sel).addEventListener("input", debounce(drawBals, 200)));
+  ["#b-search", "#b-left"].forEach((sel) => qs(sel).addEventListener("input", debounce(drawBals, 200)));
   drawBals();
   const extraBtn = qs("#extra-btn");
   if (extraBtn) extraBtn.onclick = () => {
     const people = emps.filter((e) => e.status === "active").sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     openModal(`<h3>Add credits for extra work</h3>
-      <p class="muted" style="font-size:13px">Credits earned for work on weekends, holidays or overtime. They are added to the chosen balance and logged.</p>
+      <p class="muted" style="font-size:13px">Credits earned for work on weekends, holidays or overtime. They are added to the leave balance and logged.</p>
       <label class="sec-label">Employee</label><select class="field" id="x-uid" style="margin-bottom:8px">${people.map((e) => `<option value="${esc(e.id)}">${esc(e.name || e.email)}${e.employeeNo ? ` (${esc(e.employeeNo)})` : ""}</option>`).join("")}</select>
-      <label class="sec-label">Add to</label><select class="field" id="x-type" style="margin-bottom:8px">${BALANCE_CODES.map((c) => `<option>${c}</option>`).join("")}</select>
       <label class="sec-label">Date of extra work</label><input class="field" id="x-date" type="date" max="${esc(todayISO())}" style="margin-bottom:8px">
-      <label class="sec-label">Days earned (0.5 to 10)</label><input class="field" id="x-days" type="number" min="0.5" max="10" step="0.5" value="1" style="margin-bottom:8px">
+      <label class="sec-label">Points earned (0.5 to 10)</label><input class="field" id="x-days" type="number" min="0.5" max="10" step="0.5" value="1" style="margin-bottom:8px">
       <label class="sec-label">What work was done (required)</label><input class="field ow" id="x-why" maxlength="200" style="margin-bottom:12px">
       <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="x-go">Add credits</button></div>`);
     qs("#x-go").onclick = async () => {
       const days = Number(qs("#x-days").value);
       const date = qs("#x-date").value;
       if (!date || date > todayISO()) { toast("Pick the date the work was done (not in the future)", "error"); return; }
-      if (!(days >= 0.5 && days <= 10)) { toast("Days must be between 0.5 and 10", "error"); return; }
+      if (!(days >= 0.5 && days <= 10)) { toast("Points must be between 0.5 and 10", "error"); return; }
       if (!qs("#x-why").value.trim()) { toast("Describe the extra work", "error"); return; }
       try {
-        await adjust(qs("#x-uid").value, qs("#x-type").value, days, `Extra work on ${date}: ${qs("#x-why").value.trim()}`, user, "extra_work");
-        toast(`${days} day(s) added`, "success");
+        await adjust(qs("#x-uid").value, LEAVE_TYPE_CODE, days, `Extra work on ${date}: ${qs("#x-why").value.trim()}`, user, "extra_work");
+        toast(`${days} point(s) added`, "success");
         closeOverlays();
         vBals(uidFilter);
       } catch (err) { toast(err.message, "error"); }
     };
   };
-  const txUids = [...new Set(bals.map((b) => b.uid))].sort((a, b) => (names.get(a) || a).localeCompare(names.get(b) || b));
+  const txUids = bals.map(txUidOf).sort((a, b) => (names.get(a) || a).localeCompare(names.get(b) || b));
   qs("#tx-head").innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0;flex:1">Transaction history</h3>
     <select class="field" id="tx-uid" aria-label="Employee for transaction history" style="max-width:260px"><option value="">All employees</option>
       ${txUids.map((uid) => `<option value="${esc(uid)}" ${uid === uidFilter ? "selected" : ""}>${esc(names.get(uid) || uid)}</option>`).join("")}</select></div>`;
@@ -665,8 +656,8 @@ async function vBals(uidFilter) {
     qs("#tx-out").innerHTML = skeletonList(2);
     const tx = await (uid ? transactions(uid, undefined, 100) : allTransactions(100)).catch(() => []);
     if (seq !== navSeq) return;
-    qs("#tx-out").innerHTML = tx.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>When</th><th>Type</th><th>Days</th><th>Kind</th><th>Reason</th></tr></thead>
-      <tbody>${tx.map((t) => `<tr><td>${esc((t.createdAt || "").slice(0, 16))}</td><td>${esc(t.leaveTypeCode)}</td><td>${esc(String(t.days))}</td><td>${esc(t.type)}</td><td class="ow">${esc(t.reason || "")}</td></tr>`).join("")}</tbody></table></div>`
+    qs("#tx-out").innerHTML = tx.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>When</th><th>Days</th><th>Kind</th><th>Reason</th></tr></thead>
+      <tbody>${tx.map((t) => `<tr><td>${esc((t.createdAt || "").slice(0, 16))}</td><td>${esc(String(t.days))}</td><td>${esc(t.type)}</td><td class="ow">${esc(t.reason || "")}</td></tr>`).join("")}</tbody></table></div>`
       : `<p style="color:var(--muted)">No transactions.</p>`;
   };
   qs("#tx-uid").onchange = () => loadTx(qs("#tx-uid").value);
@@ -757,22 +748,22 @@ async function vReports() {
     if (!uid) { qs("#i-out").innerHTML = ""; return; }
     qs("#i-out").innerHTML = skeletonList(3);
     const e = emps.find((x) => x.id === uid) || {};
-    const [apps, bals, tx] = await Promise.all([
+    const [apps, bal, tx] = await Promise.all([
       myApplications(uid, "all", 500),
-      Promise.all(BALANCE_CODES.map((c) => repo.get("leaveBalances", `${uid}_${c}`).catch(() => null))),
+      balanceFor(uid).catch(() => null),
       transactions(uid, undefined, 200).catch(() => []),
     ]);
     if (seq !== navSeq || qs("#i-uid").value !== uid) return;
     const sorted = [...apps].sort((p, q) => (p.startDate || "").localeCompare(q.startDate || ""));
     person = { e, apps: sorted };
-    const taken = (code) => sorted.filter((a) => a.leaveTypeCode === code && a.status === "APPROVED").reduce((n, a) => n + (a.workingDays || 0), 0);
+    const taken = sorted.filter((a) => a.status === "APPROVED").reduce((n, a) => n + (a.workingDays || 0), 0);
     qs("#i-out").innerHTML = `<div id="print-person">
       <h3 class="ow" style="margin-top:8px">${esc(e.name || "")} ${e.employeeNo ? `· ID ${esc(e.employeeNo)}` : ""}</h3>
       <dl class="kv"><dt>Office</dt><dd class="ow">${esc(e.department || "")}</dd><dt>Position</dt><dd class="ow">${esc(e.position || "")}</dd>
         <dt>Date hired</dt><dd>${esc(e.dateHired || "—")}</dd><dt>Record period</dt><dd>${esc((sorted[0] || {}).startDate || "—")} to ${esc(todayISO())}</dd>
         <dt>Applications</dt><dd>${sorted.length} (${sorted.filter((a) => a.status === "APPROVED").length} approved)</dd></dl>
-      <h4>Balances</h4><div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th>Approved days</th></tr></thead>
-        <tbody>${bals.filter(Boolean).map((b) => `<tr><td>${esc(b.leaveTypeCode)}</td><td>${b.earned}</td><td>${b.used}</td><td>${b.pending}</td><td><b>${b.earned - b.used - b.pending}</b></td><td>${taken(b.leaveTypeCode)}</td></tr>`).join("") || `<tr><td>No balances</td></tr>`}</tbody></table></div>
+      <h4>Leave Balance</h4><div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Earned</th><th>Used</th><th>Pending</th><th>Remaining</th><th>Approved days</th></tr></thead>
+        <tbody>${bal ? `<tr><td>${esc(LEAVE_TYPE_NAME)}</td><td>${bal.earned}</td><td>${bal.used}</td><td>${bal.pending}</td><td><b>${bal.remaining}</b></td><td>${taken}</td></tr>` : `<tr><td>No balance</td></tr>`}</tbody></table></div>
       <h4>Leave history</h4>${appRows(sorted, false)}
       <h4>Credit history</h4>${tx.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>When</th><th>Type</th><th>Days</th><th>Kind</th><th>Reason</th></tr></thead>
         <tbody>${tx.map((t) => `<tr><td>${esc((t.createdAt || "").slice(0, 10))}</td><td>${esc(t.leaveTypeCode)}</td><td>${esc(String(t.days))}</td><td>${esc(t.type)}</td><td class="ow">${esc(t.reason || "")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No credit changes.</p>`}
@@ -882,64 +873,15 @@ async function vHols() {
 
 async function vTypes() {
   const seq = navSeq;
-  const may = can(user, "leaveTypes.manage");
-  view.innerHTML = `<div class="card panel"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="flex:1;margin:0">Leave types</h3>
-    ${may ? `<button class="btn btn-primary btn-sm" id="add-t">Add leave type</button>` : ""}</div><div id="t-out" style="margin-top:12px">${skeletonList(3)}</div></div>`;
-  const reload = async () => {
-    const rows = await listLeaveTypes(true);
-    if (seq !== navSeq) return;
-    const body = rows.map((t) => {
-      const code = t.code || t.id;
-      return `<tr><td data-th="Code">${esc(code)}</td><td data-th="Name" class="ow">${esc(t.name)}</td>
-        <td data-th="Active">${t.active ? "yes" : "no"}</td><td data-th="Requires doc">${t.requiresDoc ? "yes" : "no"}</td><td data-th="Max days">${esc(String(t.maxDays || 0))}</td>
-        <td>${may ? `<div style="display:flex;gap:6px;justify-content:flex-end"><button class="btn btn-ghost btn-sm" data-edit="${esc(code)}">Edit</button>
-          <button class="icon-btn danger" data-remove="${esc(code)}" data-name="${esc(t.name || code)}" aria-label="Remove ${esc(t.name || code)}">${xIcon()}</button></div>` : ""}</td></tr>`;
-    }).join("") || `<tr><td colspan="6">${emptyState("🗂", "No leave types yet")}</td></tr>`;
-    qs("#t-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Code</th><th>Name</th><th>Active</th><th>Requires doc</th><th>Max days</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
-    qsa("[data-edit]", view).forEach((b) => (b.onclick = () => leaveTypeModal(b.dataset.edit, reload)));
-    qsa("[data-remove]", view).forEach((b) => (b.onclick = () => {
-      const code = b.dataset.remove;
-      openModal(`<h3>Remove leave type</h3><p>Remove <b>${esc(b.dataset.name || code)}</b>?</p>
-        <p style="color:var(--muted);font-size:14px">Only unused types can be removed. If it has applications, employee balances, or transaction history, deactivate it instead.</p>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" id="t-del">Remove</button></div>`);
-      qs("#t-del").onclick = async () => {
-        try {
-          await removeLeaveType(code, user);
-          closeOverlays();
-          await reload();
-          toast("Leave type removed", "success");
-        } catch (e) { toast(e.message, "error"); }
-      };
-    }));
-  };
-  await reload();
-  const add = qs("#add-t");
-  if (add) add.onclick = () => leaveTypeModal("", reload);
-}
-
-async function leaveTypeModal(code, done) {
-  const editing = !!code;
-  const t = editing ? await repo.get("leaveTypes", code) : { active: true, requiresDoc: false, maxDays: 0, description: "" };
-  if (!t) { toast("Leave type not found", "error"); return; }
-  openModal(`<h3>${editing ? "Edit leave type" : "Add leave type"}</h3>
-    <label class="sec-label">Code</label><input class="field" id="t-code" value="${esc(code || "")}" ${editing ? "disabled" : ""} placeholder="e.g. wellness" maxlength="32" autocomplete="off">
-    <p style="color:var(--muted);font-size:12px;margin:4px 0 8px">Lowercase letters, numbers, underscores. The code cannot be changed later.</p>
-    <label class="sec-label">Name</label><input class="field ow" id="t-n" value="${esc(t.name || "")}" maxlength="80" style="margin-bottom:8px">
-    <label class="sec-label">Description</label><textarea class="field ow" id="t-desc" rows="2" maxlength="500" style="margin-bottom:8px">${esc(t.description || "")}</textarea>
-    <label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="t-a" ${t.active ? "checked" : ""} style="width:24px;height:24px"> Active</label>
-    <label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="t-r" ${t.requiresDoc ? "checked" : ""} style="width:24px;height:24px"> Requires document</label>
-    <label class="sec-label">Max days (0 = unlimited)</label><input class="field" id="t-m" type="number" min="0" step="1" value="${esc(String(t.maxDays || 0))}">
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="t-go">${editing ? "Save" : "Add"}</button></div>`);
-  qs("#t-go").onclick = async () => {
-    try {
-      const payload = { name: qs("#t-n").value.trim(), description: qs("#t-desc").value.trim(), active: qs("#t-a").checked, requiresDoc: qs("#t-r").checked, maxDays: Number(qs("#t-m").value) };
-      if (editing) await saveLeaveType(code, payload, user);
-      else await createLeaveType(qs("#t-code").value, payload, user);
-      closeOverlays();
-      await done();
-      toast(editing ? "Saved" : "Leave type added", "success");
-    } catch (e) { toast(e.message, "error"); }
-  };
+  view.innerHTML = `<div class="card panel"><h3 style="margin:0">Leave type</h3>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">The old leave types are retired. Every application now uses the single Leave Balance, which earns 1.5 points at the start of each month.</p>
+    <div id="t-out" style="margin-top:12px">${skeletonList(1)}</div></div>`;
+  const rows = (await listLeaveTypes(true)).filter((t) => t.active);
+  if (seq !== navSeq) return;
+  const body = rows.map((t) => `<tr><td data-th="Code">${esc(t.code || t.id)}</td><td data-th="Name" class="ow">${esc(t.name)}</td>
+      <td data-th="Active">yes</td><td data-th="Requires doc">${t.requiresDoc ? "yes" : "no"}</td><td data-th="Max days">${esc(String(t.maxDays || 0))}</td></tr>`).join("")
+    || `<tr><td colspan="5">${emptyState("🗂", "No active leave type")}</td></tr>`;
+  qs("#t-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Code</th><th>Name</th><th>Active</th><th>Requires doc</th><th>Max days</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 function fixInviteModal(inv, reload) {
@@ -1046,7 +988,6 @@ async function vSettings() {
     <div><label class="sec-label">Office</label><input class="field ow" id="s-office" value="${esc(s.office || "")}"></div>
     <div><label class="sec-label">Reason char limit</label><input class="field" id="s-char" type="number" value="${esc(String(s.charLimit || 500))}"></div>
     <div><label class="sec-label">Upload max MB</label><input class="field" id="s-mb" type="number" value="${esc(String(s.uploadMaxMb || 5))}"></div>
-    <div><label class="sec-label">Vacation workflow</label><select class="field" id="s-wv"><option value="hr_only" ${s.workflowVacation === "hr_only" ? "selected" : ""}>hr_only</option><option value="hr_supervisor_final" ${s.workflowVacation !== "hr_only" ? "selected" : ""}>hr_supervisor_final</option></select></div>
     <div><label class="sec-label">Default workflow</label><select class="field" id="s-wd"><option value="hr_only" ${s.workflowDefault === "hr_only" ? "selected" : ""}>hr_only</option><option value="hr_supervisor_final" ${s.workflowDefault !== "hr_only" ? "selected" : ""}>hr_supervisor_final</option></select></div>
     <div class="full"><label class="sec-label">Cancellation policy</label><textarea class="field ow" id="s-cancel">${esc(s.cancellationPolicy || "")}</textarea></div>
     <div><label class="sec-label">HRMO name (print form)</label><input class="field ow" id="s-hrmo" value="${esc((s.signatories || {}).hrmo || "")}"></div>
@@ -1060,7 +1001,7 @@ async function vSettings() {
       await saveSettings({
         orgName: qs("#s-org").value.trim(), office: qs("#s-office").value.trim(),
         charLimit: Number(qs("#s-char").value) || 500, uploadMaxMb: Number(qs("#s-mb").value) || 5,
-        workflowVacation: qs("#s-wv").value, workflowDefault: qs("#s-wd").value,
+        workflowDefault: qs("#s-wd").value,
         cancellationPolicy: qs("#s-cancel").value.trim(), salaryVisible: qs("#s-sal").checked,
         signatories: { hrmo: qs("#s-hrmo").value.trim(), supervisor: qs("#s-sup").value.trim(), mayor: qs("#s-mayor").value.trim() },
       }, user);

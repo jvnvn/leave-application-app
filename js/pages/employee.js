@@ -4,19 +4,18 @@
 import { requireEmployee } from "../core/router.js";
 import { esc, qs, qsa, debounce, avatarColor, restrictInput } from "../core/dom.js";
 import { initials, daysLabel } from "../core/format.js";
-import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication, remaining, usesBalance, sexAllows } from "../core/rules.js";
+import { calcWorkingDays, isCancellable, isNonWorkingHoliday, validateApplication } from "../core/rules.js";
 import { todayISO, monthGrid, monthLabel, addMonths, parseISODate } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { LEAVE_DETAIL_FIELDS, HOLIDAY_KIND_LABELS } from "../core/constants.js";
+import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH, HOLIDAY_KIND_LABELS } from "../core/constants.js";
 import { signOut } from "../services/auth.js";
 import { myApplications, applicationDetail, submitLeave, cancelLeave, addDocument } from "../services/leaves.js";
 import { myBalances } from "../services/balances.js";
-import { listLeaveTypes } from "../services/leaveTypes.js";
 import { holidayDates, listHolidays } from "../services/holidays.js";
 import { myNotifications, markRead, markAllRead, subscribeMyNotifications } from "../services/notifications.js";
 import { getSettings } from "../services/settings.js";
 import { upload, getUrl, storagePath } from "../services/files.js";
-import { balanceCard, requestCard, skeletonList, emptyState, errorState, openSheet, openModal, closeOverlays, avatarHtml, timelineHtml, statusPill, xIcon } from "../ui/components.js";
+import { leaveBalanceCard, requestCard, skeletonList, emptyState, errorState, openSheet, openModal, closeOverlays, avatarHtml, timelineHtml, statusPill, xIcon } from "../ui/components.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
 import { mountFooter } from "../ui/footer.js";
 import * as draftStore from "../data/draft.js";
@@ -39,7 +38,6 @@ let calYear, calMonth;
 }
 let unsubs = [];
 let notifCache = [];
-let typesCache = [];
 let holidaysCache = [];
 let settingsCache = null;
 
@@ -99,28 +97,13 @@ async function renderHome() {
   app.innerHTML = `<header class="emp-head"><div class="emp-head-row">
       <div class="skeleton" style="width:56px;height:56px;border-radius:50%"></div>
       <div><div class="skeleton" style="width:140px"></div></div></div></header>
-    <div class="emp-sec"><div class="bal-grid">${"<div class='skeleton' style='height:110px'></div>".repeat(4)}</div></div>
+    <div class="emp-sec"><div class="skeleton" style="height:210px"></div></div>
     <div class="emp-sec">${skeletonList(2)}</div>`;
-  const [bals, apps, types, notifs] = await Promise.all([
-    myBalances(user.uid), myApplications(user.uid, "all"), listLeaveTypes(), myNotifications(user.uid),
+  const [bals, apps, notifs] = await Promise.all([
+    myBalances(user.uid), myApplications(user.uid, "all"), myNotifications(user.uid),
   ]);
   notifCache = notifs;
-  const byCode = new Map(bals.map((b) => [b.leaveTypeCode, b]));
-  const cards = [
-    { name: "Vacation", code: "vacation", color: "var(--indigo)" },
-    { name: "Sick", code: "sick", color: "var(--sick)" },
-    { name: "Special Privilege", code: "spl", color: "var(--orange)" },
-  ].map(({ name, code, color }) => {
-    const b = byCode.get(code) || { remaining: 0, earned: 0 };
-    return balanceCard({ name, remaining: b.remaining, quota: b.earned, color });
-  });
-  const unpaidTaken = apps.filter((a) => a.leaveTypeCode === "unpaid" && a.status === "APPROVED").reduce((s, a) => s + (a.workingDays || 0), 0);
-  const empty = bals.filter((b) => usesBalance(b.leaveTypeCode) && b.remaining <= 0).map((b) => b.leaveTypeName);
-  if (empty.length && !sessionStorage.getItem("lms.noCreditShown")) {
-    sessionStorage.setItem("lms.noCreditShown", "1");
-    toast(`No available credits: ${empty.join(", ")}`, "error");
-  }
-  cards.push(balanceCard({ name: "Unpaid Taken", remaining: unpaidTaken, quota: 0, color: "var(--green)" }));
+  const bal = bals[0] || {};
   const pending = apps.filter((a) => ["PENDING", "UNDER_REVIEW", "FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL", "DRAFT"].includes(a.status));
   const recent = apps.slice(0, 3);
   app.innerHTML = `
@@ -132,8 +115,8 @@ async function renderHome() {
       </div>
       <button class="logout-btn" id="logout">Logout</button>
     </div></header>
-    <section class="emp-sec"><p class="sec-label">Leave allotment remaining</p>
-      <div class="bal-grid">${cards.join("")}</div></section>
+    <section class="emp-sec"><p class="sec-label">Leave Balance</p>
+      ${leaveBalanceCard(bal)}</section>
     <section class="emp-sec">
       <div class="emp-sec-head"><p class="sec-label" style="margin:0">My request tracking</p></div>
       <div class="seg" role="tablist">
@@ -152,7 +135,6 @@ async function renderHome() {
   if (sa) sa.onclick = () => { filter = "all"; show("req"); };
   const ea = qs("#empty-apply", app);
   if (ea) ea.onclick = () => show("wizard");
-  void types;
   qsa("[data-id]", app).forEach((c) => {
     const v = c.querySelector(".view-btn");
     if (v) v.onclick = (e) => { e.stopPropagation(); openDetail(c.dataset.id); };
@@ -250,8 +232,9 @@ async function openDetail(id) {
 
 // ---------- WIZARD ----------
 function loadDraft() {
-  const blank = { leaveTypeCode: "", details: {}, startDate: "", endDate: "", emergencyName: "", emergencyRelationship: "", emergencyPhone: "", reason: "", documents: [] };
-  return { ...blank, ...(draftStore.loadDraft(user.uid) || {}) };
+  const blank = { leaveTypeCode: LEAVE_TYPE_CODE, startDate: "", endDate: "", emergencyName: "", emergencyRelationship: "", emergencyPhone: "", reason: "", documents: [] };
+  // Drafts saved before the single balance may still name an old type.
+  return { ...blank, ...(draftStore.loadDraft(user.uid) || {}), leaveTypeCode: LEAVE_TYPE_CODE };
 }
 function saveDraft(s) {
   draftStore.saveDraft(user.uid, s);
@@ -260,51 +243,40 @@ function saveDraft(s) {
 function renderWizard() {
   const state = loadDraft();
   const draw = async () => {
-    if (typesCache.length === 0) {
-      typesCache = await listLeaveTypes();
+    if (holidaysCache.length === 0) {
       holidaysCache = await holidayDates();
       settingsCache = await getSettings();
     }
     const bals = await myBalances(user.uid).catch(() => []);
-    const remByCode = new Map(bals.map((b) => [b.leaveTypeCode, b.remaining]));
+    const bal = bals[0] || {};
     const currentValidation = () => {
       const days = state.startDate && state.endDate ? calcWorkingDays(state.startDate, state.endDate, holidaysCache) : 0;
-      const lt = typesCache.find((t) => (t.code || t.id) === state.leaveTypeCode);
+      const lt = { code: LEAVE_TYPE_CODE, name: LEAVE_TYPE_NAME, requiresDoc: false };
       const draft = {
         startDate: state.startDate, endDate: state.endDate, reason: state.reason,
         emergencyName: state.emergencyName, emergencyPhone: state.emergencyPhone,
-        leaveType: lt ? { code: lt.code || lt.id, requiresDoc: lt.requiresDoc } : null,
-        details: state.details, documents: state.documents, charLimit: (settingsCache && settingsCache.charLimit) || 500,
-        today: todayISO(), holidays: holidaysCache, sex: user.sex,
+        leaveType: lt, documents: state.documents, charLimit: (settingsCache && settingsCache.charLimit) || 500,
+        today: todayISO(), holidays: holidaysCache,
       };
-      const errs = lt ? validateApplication(draft) : ["Choose a leave type"];
+      const errs = validateApplication(draft);
+      if (days > 0 && days > (bal.remaining || 0)) errs.push(`Not enough leave balance: ${days} day${days === 1 ? "" : "s"} requested, ${bal.remaining || 0} points left`);
       return { days, lt, errs, valid: errs.length === 0 && days > 0 };
     };
     const { days, lt, errs, valid } = currentValidation();
-    const fields = LEAVE_DETAIL_FIELDS[state.leaveTypeCode] || [];
     const today = todayISO();
-    const minDate = state.leaveTypeCode === "sick" ? "" : today;
+    const minDate = today;
     const maxDate = `${+today.slice(0, 4) + 1}${today.slice(4)}`;
+    const leftAfter = Math.round(((bal.remaining || 0) - days) * 100) / 100;
     const reviewHtml = ({ valid: ok, lt: type, errs: problems, days: n }) => ok
-      ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(type.name)}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} days)</dd></dl></div>`
+      ? `<div class="card" style="padding:16px"><dl class="kv"><dt>Type</dt><dd>${esc(type.name)}</dd><dt>Dates</dt><dd>${esc(state.startDate)} → ${esc(state.endDate)} (${n} day${n === 1 ? "" : "s"})</dd><dt>Points used</dt><dd>${n}</dd><dt>Balance after</dt><dd><b>${leftAfter}</b> of ${bal.earned || 0}</dd></dl></div>`
       : `<div class="card" style="padding:16px"><ul style="margin:0;padding-left:18px;color:var(--muted);font-size:14px">${(n <= 0 && state.startDate && state.endDate ? ["Selected range has 0 working days"] : problems).map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
     app.innerHTML = `
     <div class="wiz-head"><button class="icon-btn" id="wiz-back" aria-label="Back">←</button>
       <h2 class="wiz-title">Request Leave</h2><div class="wiz-sub">New Application for Leave</div></div>
-    <div class="emp-sec"><p class="sec-label">1. Leave category type</p>
-      <div class="tile-grid">${typesCache.filter((t) => sexAllows(t.code || t.id, user.sex)).map((t) => {
-        const code = t.code || t.id;
-        const sel = state.leaveTypeCode === code;
-        const rem = remByCode.get(code);
-        const tag = !usesBalance(code) ? "No balance" : rem == null ? "Select" : `${rem} left`;
-        return `<button class="tile ${sel ? "sel" : ""}" data-type="${esc(code)}"><span class="ow">${esc(t.name)}</span><span class="rem">${esc(tag)}</span></button>`;
-      }).join("")}</div></div>
-    ${state.leaveTypeCode ? `<div class="emp-sec"><p class="sec-label">1B. Leave details</p><div class="card" style="padding:16px">
-      ${fields.length ? fields.filter((f) => !f.showIf || state.details[Object.keys(f.showIf)[0]] === Object.values(f.showIf)[0]).map((f) => {
-        if (f.type === "choice") return `<p class="sec-label">${esc(f.label)}</p><div class="seg" style="margin-bottom:12px">${f.options.map((o) => `<button data-det="${esc(f.key)}" data-val="${esc(o)}" class="${state.details[f.key] === o ? "on" : ""}">${esc(o)}</button>`).join("")}</div>`;
-        return `<label class="sec-label" for="det-${esc(f.key)}">${esc(f.label)}</label><input class="field ow" id="det-${esc(f.key)}" data-det-input="${esc(f.key)}" value="${esc(state.details[f.key] || "")}" style="margin-bottom:12px">`;
-      }).join("") : `<p style="color:var(--muted);font-size:14px">No extra details for this type.</p>`}
-    </div></div>` : ""}
+    <div class="emp-sec"><p class="sec-label">1. Leave Balance</p>
+      ${leaveBalanceCard(bal)}
+      <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Every working day requested costs one point. ${esc(String(ACCRUAL_PER_MONTH))} points are added at the start of each month.</p>
+    </div>
     <div class="emp-sec"><p class="sec-label">2. Choose absence interval</p><div class="card" style="padding:16px">
       <div class="date-row">
         <div><label class="sec-label" for="start">Start</label><input class="field" id="start" type="date" min="${esc(minDate)}" max="${esc(maxDate)}" value="${esc(state.startDate)}"></div>
@@ -340,7 +312,6 @@ function renderWizard() {
       const rel = read("#emg-rel"); if (rel !== undefined) state.emergencyRelationship = rel;
       const phone = read("#emg-phone"); if (phone !== undefined) state.emergencyPhone = phone;
       const reason = read("#reason"); if (reason !== undefined) state.reason = reason;
-      qsa("[data-det-input]", app).forEach((inp) => { state.details[inp.dataset.detInput] = inp.value; });
     };
     const refreshSummary = () => {
       const v = currentValidation();
@@ -356,18 +327,6 @@ function renderWizard() {
     qs("#wiz-back").onclick = () => show("home");
     restrictInput(qs("#emg-phone"), "digits");
     restrictInput(qs("#emg-name"), "letters");
-    qsa("[data-type]", app).forEach((b) => (b.onclick = () => {
-      const code = b.dataset.type;
-      if (usesBalance(code) && (remByCode.get(code) || 0) <= 0) {
-        const name = (typesCache.find((t) => (t.code || t.id) === code) || {}).name || code;
-        openModal(`<h3>No available credits</h3><p style="color:var(--muted)">You have <b>0</b> days left for <b>${esc(name)}</b>. Choose another leave type, or ask HR about your credits.</p>
-          <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary" data-close>OK</button></div>`);
-        return;
-      }
-      syncFields(); state.leaveTypeCode = code; state.details = {}; saveDraft(state); draw();
-    }));
-    qsa("[data-det]", app).forEach((b) => (b.onclick = () => { syncFields(); state.details[b.dataset.det] = b.dataset.val; saveDraft(state); draw(); }));
-    qsa("[data-det-input]", app).forEach((inp) => (inp.oninput = debounce(() => { state.details[inp.dataset.detInput] = inp.value; saveDraft(state); refreshSummary(); }, 250)));
     const restick = debounce(() => {
       syncFields(); saveDraft(state); refreshSummary();
     }, 250);
@@ -416,10 +375,10 @@ function renderWizard() {
         const docs = state.documents || [];
         const { id } = await submitLeave({
           uid: user.uid, employeeName: user.name || "", department: user.department || "", position: user.position || "",
-          leaveTypeCode: state.leaveTypeCode, startDate: state.startDate, endDate: state.endDate,
+          leaveTypeCode: LEAVE_TYPE_CODE, startDate: state.startDate, endDate: state.endDate,
           reason: state.reason.trim(), emergencyName: state.emergencyName.trim(),
           emergencyRelationship: state.emergencyRelationship.trim(), emergencyPhone: state.emergencyPhone.trim(),
-          details: state.details,
+          details: {},
         }, docs.map((d) => ({ fileName: d.fileName, path: d.path, size: d.size, mimeType: d.mimeType, applicationId: "" })));
         draftStore.clearDraft(user.uid);
         Object.assign(state, loadDraft());
@@ -541,9 +500,9 @@ async function renderProfile() {
       <dt>Sex</dt><dd>${esc(user.sex || "—")}</dd>
       <dt>Applications</dt><dd>${apps.length}</dd>
     </dl></div></div>
-    <div class="emp-sec"><p class="sec-label">Balances</p><div class="bal-grid">
-      ${bals.map((b) => balanceCard({ name: b.leaveTypeName, remaining: b.remaining, quota: b.earned, color: "var(--indigo)" })).join("")}
-    </div></div>
+    <div class="emp-sec"><p class="sec-label">Leave Balance</p>
+      ${leaveBalanceCard(bals[0] || {})}
+    </div>
     <div class="emp-sec"><button class="btn btn-danger" id="signout" style="width:100%">Sign out</button></div>`;
   qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
 }

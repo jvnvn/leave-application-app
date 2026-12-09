@@ -64,49 +64,31 @@ export const STATUS_LABEL = {
   CANCELLED: "Cancelled",
 };
 
-// Dynamic per-type detail fields for wizard section 1B -> application.details
-export const LEAVE_DETAIL_FIELDS = {
-  vacation: [
-    { key: "location", label: "Location", type: "choice", options: ["within", "abroad"], required: true },
-    { key: "country", label: "Country (if abroad)", type: "text", showIf: { location: "abroad" }, required: true },
-    { key: "where", label: "Where (if within PH)", type: "text", showIf: { location: "within" }, required: false },
-  ],
-  spl: [
-    { key: "location", label: "Location", type: "choice", options: ["within", "abroad"], required: true },
-    { key: "where", label: "Where", type: "text", required: false },
-  ],
-  sick: [
-    { key: "care_type", label: "Care", type: "choice", options: ["hospital", "outpatient"], required: true },
-    { key: "illness", label: "Illness", type: "text", required: true },
-  ],
-  magna_carta: [{ key: "illness", label: "Illness", type: "text", required: true }],
-  study: [
-    { key: "purpose", label: "Purpose", type: "choice", options: ["masters", "bar_board"], required: true },
-    { key: "school", label: "School / Review center", type: "text", required: false },
-  ],
-  other: [{ key: "specify", label: "Please specify", type: "text", required: true }],
-};
+// One leave balance for everyone. A leave day costs one point and every
+// employee earns 1.5 points per month from the later of their hire month and
+// the month the single balance started. Change BALANCE_START_MONTH when the
+// policy is rolled out for a different period.
+export const LEAVE_TYPE_CODE = "leave_balance";
+export const LEAVE_TYPE_NAME = "Leave Balance";
+export const ACCRUAL_PER_MONTH = 1.5;
+export const BALANCE_START_MONTH = "2026-12";
 
-export const MULTI_STEP_CODES = new Set(["maternity", "paternity", "study", "vawc", "adoption", "rehab"]);
-
-// Print-form legal references for 6.A (Revised 2020 form)
-export const LEAVE_LEGAL_REF = {
-  vacation: "Sec. 51, Rule XVI, Omnibus Rules",
-  mandatory: "R.A. No. 9710 / MC No. 41, s. 1998",
-  sick: "Sec. 51, Rule XVI, Omnibus Rules",
-  maternity: "R.A. No. 11210",
-  paternity: "R.A. No. 8187 / CSC MC No. 71, s. 1998",
-  solo_parent: "R.A. No. 8972 / MC No. 8, s. 2004",
-  study: "CSC MC No. 21, s. 2004",
-  vawc: "R.A. No. 9262 / CSC MC No. 15, s. 2005",
-  rehab: "CSC MC No. 6, s. 2006",
-  magna_carta: "R.A. No. 9710 / CSC MC No. 25, s. 2010",
-  calamity: "CSC MC No. 2, s. 2012",
-  monetization: "Sec. 22-23, Omnibus Rules",
-  terminal: "Sec. 23, Omnibus Rules",
-  adoption: "R.A. No. 8552",
-  others: "Specify",
-};
+export const RETIRED_LEAVE_TYPES = [
+  ["vacation", "Vacation Leave"],
+  ["sick", "Sick Leave"],
+  ["maternity", "Maternity Leave"],
+  ["paternity", "Paternity Leave"],
+  ["spl", "Special Privilege Leave"],
+  ["solo_parent", "Solo Parent Leave"],
+  ["study", "Study Leave"],
+  ["vawc", "10-Day VAWC Leave"],
+  ["rehab", "Rehabilitation Privilege"],
+  ["magna_carta", "Special Leave Benefits for Women"],
+  ["calamity", "Special Emergency / Calamity Leave"],
+  ["adoption", "Adoption Leave"],
+  ["unpaid", "Unpaid Leave"],
+  ["other", "Other"],
+];
 
 // Holiday kinds. Only regular/special suspend work; the rest are display-only.
 export const HOLIDAY_KIND_LABELS = {

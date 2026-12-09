@@ -14,8 +14,12 @@ import {
   validateApplication,
   normalizePhone,
   yearlyLeaveSummary,
+  monthsBetween,
+  accrualStartMonth,
+  accruedPoints,
+  balancePoints,
 } from "../js/core/rules.js";
-import { HOLIDAY_KIND_LABELS } from "../js/core/constants.js";
+import { HOLIDAY_KIND_LABELS, LEAVE_TYPE_CODE, ACCRUAL_PER_MONTH, BALANCE_START_MONTH } from "../js/core/constants.js";
 
 let n = 0;
 const t = (name, fn) => {
@@ -57,8 +61,11 @@ t("yearly summary splits leave by month and skips weekends and holidays", () => 
   assert.equal(months[0].worked, 17);
   assert.deepEqual(totals, { byType: { vacation: 2, sick: 2 }, total: 4, worked: 17 });
 });
-t("spl uses its balance even though it has a per-request cap", () => assert.equal(usesBalance("spl"), true));
-t("adoption and rehab need no balance row", () => {
+t("the single Leave Balance holds points; retired types still release theirs", () => {
+  assert.equal(usesBalance(LEAVE_TYPE_CODE), true);
+  assert.equal(usesBalance("vacation"), true);
+  assert.equal(usesBalance("sick"), true);
+  assert.equal(usesBalance("spl"), true);
   assert.equal(usesBalance("adoption"), false);
   assert.equal(usesBalance("rehab"), false);
 });
@@ -80,21 +87,41 @@ t("names take no digits, numbers take no letters", () => {
 });
 const base = {
   startDate: "2026-12-01", endDate: "2026-12-02", reason: "Family trip home", emergencyName: "Ana Cruz",
-  emergencyPhone: "09171234567", leaveType: { code: "vacation" }, details: { location: "within" }, today: "2026-11-29", holidays: ["2026-12-08"],
+  emergencyPhone: "09171234567", leaveType: { code: LEAVE_TYPE_CODE }, today: "2026-11-29", holidays: ["2026-12-08"],
 };
 t("valid future dates pass", () => assert.deepEqual(validateApplication(base), []));
-t("past start is refused except for sick leave", () => {
+t("past start is refused for every type", () => {
   assert.ok(validateApplication({ ...base, startDate: "2026-11-24" }).includes("Start date cannot be in the past"));
-  const sick = validateApplication({ ...base, startDate: "2026-11-24", leaveType: { code: "sick" }, details: { care_type: "outpatient", illness: "flu" } });
-  assert.ok(!sick.includes("Start date cannot be in the past"));
 });
 t("weekend, holiday and far-off dates are refused", () => {
   assert.ok(validateApplication({ ...base, startDate: "2026-12-05", endDate: "2026-12-07" }).includes("Start date falls on a weekend or holiday"));
   assert.ok(validateApplication({ ...base, endDate: "2026-12-08" }).includes("End date falls on a weekend or holiday"));
   assert.ok(validateApplication({ ...base, endDate: "2027-12-01" }).includes("Dates must be within one year from today"));
 });
-t("male employee cannot file maternity", () =>
-  assert.ok(validateApplication({ ...base, leaveType: { code: "maternity" }, sex: "male" }).length > 0));
+
+t("accrual counts whole months, including the first one", () => {
+  assert.equal(monthsBetween("2026-12", "2026-12"), 1);
+  assert.equal(monthsBetween("2026-12", "2027-02"), 3);
+  assert.equal(monthsBetween("2027-02", "2027-01"), 0);
+  assert.equal(monthsBetween("", "2027-01"), 0);
+});
+t("accrual starts at rollout or the hire month, whichever is later", () => {
+  assert.equal(accrualStartMonth("2024-03-15"), BALANCE_START_MONTH);
+  assert.equal(accrualStartMonth("2027-01-05"), "2027-01");
+  assert.equal(accrualStartMonth(""), BALANCE_START_MONTH);
+});
+t("1.5 points accrue every month from the start month", () => {
+  assert.equal(ACCRUAL_PER_MONTH, 1.5);
+  assert.deepEqual(accruedPoints({ dateHired: "2026-12-01", asOf: "2027-02-10" }), {
+    startMonth: "2026-12", months: 3, earned: 4.5, perMonth: 1.5,
+  });
+  assert.equal(accruedPoints({ dateHired: "2027-02-01", asOf: "2027-02-20" }).earned, 1.5);
+  assert.equal(accruedPoints({ dateHired: "2027-05-01", asOf: "2027-04-20" }).earned, 0);
+});
+t("remaining adds the bonus and subtracts used and pending", () => {
+  assert.equal(balancePoints({ bonus: 1, used: 2, pending: 0.5 }, 3), 1.5);
+  assert.equal(balancePoints({}, 0), 0);
+});
 
 t("mobile numbers normalize to one key", () => {
   for (const v of ["09171234567", "+63 917 123 4567", "639171234567", "917-123-4567"]) assert.equal(normalizePhone(v), "09171234567", v);

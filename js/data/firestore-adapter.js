@@ -12,7 +12,9 @@
  * Dates of leave stay "YYYY-MM-DD" strings; timestamps convert ISO string
  * <-> Date (stored as Firestore Timestamp) at this boundary only.
  */
-import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, sexAllows, normalizePhone, isEmailAddress, deletionBalanceEffect } from "../core/rules.js";
+import { calcWorkingDays, canTransition, isCancellable, isNonWorkingHoliday, remaining, reviewActionsFor, usesBalance, normalizePhone, isEmailAddress, deletionBalanceEffect, accruedPoints, balancePoints, LEGACY_BALANCE_CODES } from "../core/rules.js";
+import { LEAVE_TYPE_CODE } from "../core/constants.js";
+import { todayISO } from "../core/dates.js";
 import { firebaseCtx } from "./firebase-app.js";
 
 const SUBS = { approvals: "approvals", documents: "documents" };
@@ -230,27 +232,31 @@ export const firestoreAdapter = {
     const holidayDates = holSnap.docs
       .filter((d) => isNonWorkingHoliday(d.data().kind))
       .map((d) => d.id);
+    const asOf = todayISO();
     return fsMod.runTransaction(db, async (tx) => {
       // All reads first — Firestore forbids reads after writes in a tx.
       const ltSnap = await tx.get(fsMod.doc(db, "leaveTypes", application.leaveTypeCode));
-      const peekBid = `${application.uid}_${application.leaveTypeCode}`;
-      const peekSnap = await tx.get(fsMod.doc(db, "leaveBalances", peekBid));
+      const bId = `${application.uid}_${application.leaveTypeCode}`;
+      const balSnap = await tx.get(fsMod.doc(db, "leaveBalances", bId));
       const meSnap = await tx.get(fsMod.doc(db, "users", application.uid));
-      if (!sexAllows(application.leaveTypeCode, meSnap.exists() ? meSnap.data().sex : "")) throw new Error("This leave type is not available for your sex on record");
       if (!ltSnap.exists() || ltSnap.data().active === false) throw new Error("Invalid or disabled leave type");
       const lt = { code: application.leaveTypeCode, ...ltSnap.data() };
       const days = calcWorkingDays(application.startDate, application.endDate, holidayDates);
       if (days <= 0) throw new Error("Selected range has 0 working days");
       if ((lt.maxDays || 0) > 0 && days > lt.maxDays) throw new Error(`This leave allows at most ${lt.maxDays} days per application`);
       const noBalance = !usesBalance(application.leaveTypeCode);
-      const bId = peekBid;
-      const bal = peekSnap.exists() ? peekSnap.data() : { earned: 0, used: 0, pending: 0 };
-      if (!noBalance && remaining(bal.earned, bal.used, bal.pending) < days) throw new Error("Insufficient leave balance");
+      const bal = balSnap.exists() ? balSnap.data() : { used: 0, pending: 0, bonus: 0 };
+      if (!noBalance) {
+        const accrued = accruedPoints({ dateHired: meSnap.exists() ? meSnap.data().dateHired : "", asOf });
+        if (balancePoints(bal, accrued.earned) < days) throw new Error("Insufficient leave balance");
+      }
       const appRef = fsMod.doc(fsMod.collection(db, "leaveApplications"));
       tx.set(appRef, { ...toDoc(application), workingDays: days, leaveTypeName: lt.name, status: "FOR_SUPERVISOR_REVIEW", submittedAt: new Date(), updatedAt: new Date() });
       tx.set(fsMod.doc(fsMod.collection(db, "leaveApplications", appRef.id, SUBS.approvals)), { applicationId: appRef.id, step: "SUBMISSION", approverUid: application.uid, action: "SUBMITTED", comment: "Application submitted", timestamp: new Date() });
       if (!noBalance) {
-        tx.set(fsMod.doc(db, "leaveBalances", bId), { uid: application.uid, leaveTypeCode: application.leaveTypeCode, earned: bal.earned || 0, used: bal.used || 0, pending: (bal.pending || 0) + days });
+        const nextBal = { uid: application.uid, leaveTypeCode: application.leaveTypeCode, used: bal.used || 0, pending: (bal.pending || 0) + days, bonus: bal.bonus || 0 };
+        if (bal.earned !== undefined) nextBal.earned = bal.earned || 0;
+        tx.set(fsMod.doc(db, "leaveBalances", bId), nextBal);
         tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid: application.uid, leaveTypeCode: application.leaveTypeCode, type: "hold", days, applicationId: appRef.id, actorUid: application.uid, createdAt: new Date() });
       }
       for (const d of documents) {
@@ -267,6 +273,7 @@ export const firestoreAdapter = {
     // Collection reads can't run inside a web-SDK transaction — fetch first.
     const holSnap = await fsMod.getDocs(fsMod.collection(db, "holidays"));
     const holidayDates = holSnap.docs.filter((d) => isNonWorkingHoliday(d.data().kind)).map((d) => d.id);
+    const asOf = todayISO();
     return fsMod.runTransaction(db, async (tx) => {
       const aRef = fsMod.doc(db, "leaveApplications", applicationId);
       const aSnap = await tx.get(aRef);
@@ -278,20 +285,26 @@ export const firestoreAdapter = {
       if (action === "REJECTED" && !comment.trim()) throw new Error("A comment is required to reject");
       const bId = `${app.uid}_${app.leaveTypeCode}`;
       const bSnap = await tx.get(fsMod.doc(db, "leaveBalances", bId));
-      const bal = bSnap.exists() ? bSnap.data() : { earned: 0, used: 0, pending: 0 };
+      const ownerSnap = await tx.get(fsMod.doc(db, "users", app.uid));
+      const bal = bSnap.exists() ? bSnap.data() : { used: 0, pending: 0, bonus: 0 };
       // Never trust the stored day count: recount from the dates. `held` is
       // what submit put in pending, so release exactly that.
       const held = app.workingDays || 0;
       const days = calcWorkingDays(app.startDate, app.endDate, holidayDates);
       const pendingAfter = Math.max(0, (bal.pending || 0) - held);
-      if (action === "APPROVED" && usesBalance(app.leaveTypeCode) && remaining(bal.earned, bal.used, pendingAfter) < days) {
-        throw new Error("Insufficient leave balance for this application");
+      if (action === "APPROVED" && usesBalance(app.leaveTypeCode)) {
+        const accrued = accruedPoints({ dateHired: ownerSnap.exists() ? ownerSnap.data().dateHired : "", asOf });
+        if (balancePoints({ ...bal, pending: pendingAfter }, accrued.earned) < days) {
+          throw new Error("Insufficient leave balance for this application");
+        }
       }
       tx.update(aRef, action === "APPROVED" ? { status: action, workingDays: days, updatedAt: new Date() } : { status: action, updatedAt: new Date() });
       tx.set(fsMod.doc(fsMod.collection(db, "leaveApplications", applicationId, SUBS.approvals)), { applicationId, approverUid: actor.uid, approverName: actor.name || "", role: actor.role || "", action, comment, timestamp: new Date() });
       if (usesBalance(app.leaveTypeCode) && (action === "APPROVED" || action === "REJECTED")) {
         const used = action === "APPROVED" ? (bal.used || 0) + days : bal.used || 0;
-        tx.set(fsMod.doc(db, "leaveBalances", bId), { ...bal, used, pending: pendingAfter });
+        const nextBal = { uid: app.uid, leaveTypeCode: app.leaveTypeCode, used, pending: pendingAfter, bonus: bal.bonus || 0 };
+        if (bal.earned !== undefined) nextBal.earned = bal.earned || 0;
+        tx.set(fsMod.doc(db, "leaveBalances", bId), nextBal);
         tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid: app.uid, leaveTypeCode: app.leaveTypeCode, type: action === "APPROVED" ? "debit" : "release", days: action === "APPROVED" ? days : held, applicationId, actorUid: actor.uid, createdAt: new Date() });
       }
       const notice = action === "FOR_FINAL_APPROVAL"
@@ -404,8 +417,15 @@ export const firestoreAdapter = {
     return fsMod.runTransaction(db, async (tx) => {
       const bId = `${uid}_${leaveTypeCode}`;
       const bSnap = await tx.get(fsMod.doc(db, "leaveBalances", bId));
-      const bal = bSnap.exists() ? bSnap.data() : { earned: 0, used: 0, pending: 0 };
-      tx.set(fsMod.doc(db, "leaveBalances", bId), { ...bal, uid, leaveTypeCode, earned: (bal.earned || 0) + delta });
+      const bal = bSnap.exists() ? bSnap.data() : { used: 0, pending: 0, bonus: 0 };
+      const nextBal = {
+        uid, leaveTypeCode,
+        used: bal.used || 0,
+        pending: bal.pending || 0,
+        bonus: (bal.bonus || 0) + delta,
+      };
+      if (bal.earned !== undefined) nextBal.earned = bal.earned || 0;
+      tx.set(fsMod.doc(db, "leaveBalances", bId), nextBal);
       tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid, leaveTypeCode, type, days: delta, reason, actorUid: actor.uid, createdAt: new Date() });
       return { ok: true };
     });
@@ -464,7 +484,7 @@ export const firestoreAdapter = {
     });
     const batch = fsMod.writeBatch(db);
     // Known balance IDs (no cross-user list — reviewers can't run those).
-    for (const code of ["vacation", "sick", "spl", "maternity", "paternity", "solo_parent", "study", "vawc", "rehab", "magna_carta", "calamity", "adoption", "unpaid", "other"]) {
+    for (const code of [LEAVE_TYPE_CODE, ...LEGACY_BALANCE_CODES]) {
       batch.delete(fsMod.doc(db, "leaveBalances", `${targetUid}_${code}`));
     }
     const snap = await fsMod.getDocs(fsMod.query(fsMod.collection(db, "invites"), fsMod.where("uid", "==", targetUid)));

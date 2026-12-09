@@ -13,13 +13,32 @@ export function statusPill(status) {
   return `<span class="pill ${cls}">${esc(label)}</span>`;
 }
 
-export function balanceCard({ name, remaining: rem, quota, color }) {
-  const pct = quota > 0 ? Math.max(0, Math.min(100, (rem / quota) * 100)) : 0;
-  return `<div class="card bal-card">
-    <div class="bal-top"><span class="bal-name">${esc(name)}</span>
-    <span class="bal-quota">${quota > 0 ? `Quota ${quota}` : "No quota"}</span></div>
-    <div class="bal-num">${esc(String(rem))}</div>
-    <div class="bal-bar"><div class="bal-fill" style="--bar-color:${esc(color)};--bar-w:${pct}%"></div></div>
+const points = (n) => {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+};
+
+/** The single leave balance: points left, earned/used/pending, monthly rate. */
+export function leaveBalanceCard(bal = {}) {
+  const earned = Number(bal.earned) || 0;
+  const used = Number(bal.used) || 0;
+  const pending = Number(bal.pending) || 0;
+  const rem = Number.isFinite(bal.remaining) ? bal.remaining : earned - used - pending;
+  const pct = earned > 0 ? Math.max(0, Math.min(100, (rem / earned) * 100)) : 0;
+  const perMonth = (bal.accrual && bal.accrual.perMonth) || 1.5;
+  const month = bal.accrual && bal.accrual.months;
+  return `<div class="card bal-hero">
+    <div class="bal-hero-top"><span class="bal-hero-name">Leave Balance</span>
+      <span class="bal-rate">+${points(perMonth)} / month</span></div>
+    <div class="bal-hero-num">${points(rem)} <small>points left</small></div>
+    <div class="bal-hero-sub">${points(earned)} earned${month ? ` over ${month} month${month === 1 ? "" : "s"}` : ""}</div>
+    <div class="bal-bar" role="img" aria-label="${points(rem)} of ${points(earned)} points left"><div class="bal-fill" style="--bar-color:var(--indigo);--bar-w:${pct}%"></div></div>
+    <div class="bal-split">
+      <div><span>Earned</span><b>${points(earned)}</b></div>
+      <div><span>Used</span><b>${points(used)}</b></div>
+      <div><span>Pending</span><b>${points(pending)}</b></div>
+    </div>
+    <p class="bal-hero-foot">${points(perMonth)} points are added at the start of every month.</p>
   </div>`;
 }
 

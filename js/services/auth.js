@@ -5,6 +5,7 @@
 import { repo } from "../data/repository.js";
 import { firebaseCtx } from "../data/firebase-app.js";
 import { inviteStatus, isPhoneNumber, normalizePhone, isEmailAddress } from "../core/rules.js";
+import { LEAVE_TYPE_CODE } from "../core/constants.js";
 
 const SESSION_KEY = "lms.v1.session";
 const subs = new Set();
@@ -228,12 +229,10 @@ export async function setPasswordWithInvite(token, newPassword, confirm) {
     try {
       await repo.remove("pendingProfiles", token);
     } catch { /* non-fatal cleanup */ }
-    // Balances for the new account (writes only indexed fields; no read needed).
-    for (const [code, earned] of [["vacation", 25], ["sick", 15], ["spl", 5]]) {
-      try {
-        await repo.create("leaveBalances", { uid, leaveTypeCode: code, earned, used: 0, pending: 0 }, `${uid}_${code}`);
-      } catch { /* keep going */ }
-    }
+    // The single monthly balance starts empty; 1.5 points accrue every month.
+    try {
+      await repo.create("leaveBalances", { uid, leaveTypeCode: LEAVE_TYPE_CODE, used: 0, pending: 0, bonus: 0 }, `${uid}_${LEAVE_TYPE_CODE}`);
+    } catch { /* non-fatal: the first application creates it */ }
     await repo.consumeInvite({ token, newPassword });
   } catch (e) {
     try {

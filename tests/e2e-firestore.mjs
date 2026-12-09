@@ -34,6 +34,7 @@ const out = await run(async () => {
   const files = await import("/js/services/files.js");
   const audit = await import("/js/services/audit.js");
   const leaveTypes = await import("/js/services/leaveTypes.js");
+  const { LEAVE_TYPE_CODE } = await import("/js/core/constants.js");
 
   try {
     // 1. Admin sign-in (bootstrapped) + seed reference data.
@@ -41,7 +42,7 @@ const out = await run(async () => {
     t("admin sign-in, role sys_admin", admin.role === "sys_admin", admin.role);
     await repo.seedReferenceData();
     const types = await repo.list("leaveTypes", { limit: 20 });
-    t("seed: 14 leave types", types.length === 14, String(types.length));
+    t("seed: one active leave type", types.filter((x) => x.active !== false).length === 1 && types.some((x) => (x.code || x.id) === LEAVE_TYPE_CODE), String(types.length));
     const hols = await repo.list("holidays", { limit: 50 });
     t("seed: 33 holidays", hols.length === 33, String(hols.length));
     t("seed: includes observances", hols.some((h) => h.kind === "observance"));
@@ -102,7 +103,7 @@ const out = await run(async () => {
     t("users/{uid} === auth uid, role kept", !!supProfile && supProfile.role === "supervisor", supProfile && supProfile.role);
     t("invited profile id is canonical uid", supProfile && supProfile.id === supUid, supProfile && supProfile.id);
     t("invite burned", (await repo.get("invites", token)).used === true);
-    t("starter balances seeded", (await repo.list("leaveBalances", { where: [["uid", "==", supUid]] })).length === 3);
+    t("starter balance seeded", (await repo.list("leaveBalances", { where: [["uid", "==", supUid]] })).length === 1);
     const sup = await auth.signIn(supEmail, "Sup12345");
     t("supervisor login works", sup.role === "supervisor");
 
@@ -112,13 +113,13 @@ const out = await run(async () => {
     t("upload ok (base64, Spark)", !!meta.path);
     const { id: appId, workingDays } = await leaves.submitLeave({
       uid: supUid, employeeName: "Sam Supervisor", department: "Engineering", position: "Team Lead",
-      leaveTypeCode: "vacation", startDate: "2026-11-04", endDate: "2026-11-05",
+      leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-11-04", endDate: "2026-11-04",
       reason: "Family trip out of town", emergencyName: "Ana", emergencyRelationship: "Spouse",
-      emergencyPhone: "+639170000000", details: { location: "within", where: "Cebu" },
+      emergencyPhone: "+639170000000", details: {},
     }, [{ fileName: "note.pdf", path: meta.path, size: meta.size, mimeType: meta.mimeType }]);
-    t("submit holds 2 days", workingDays === 2, String(workingDays));
-    const bal = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "vacation"]] }))[0];
-    t("hold in pending", bal.pending === 2 && bal.used === 0, JSON.stringify({ p: bal.pending, u: bal.used }));
+    t("submit holds 1 day", workingDays === 1, String(workingDays));
+    const bal = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
+    t("hold in pending", bal.pending === 1 && bal.used === 0, JSON.stringify({ p: bal.pending, u: bal.used }));
     const det = await leaves.applicationDetail(appId);
     t("detail: approval + doc readable", det.approvals.length === 1 && det.documents.length === 1);
     t("doc downloads as data URL", (await files.getUrl(meta.path)).startsWith("data:"));
@@ -127,13 +128,15 @@ const out = await run(async () => {
     await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
     let denied = false;
-    try { await repo.update("leaveBalances", `${supUid}_vacation`, { earned: 999 }); } catch { denied = true; }
-    t("admin CAN adjust (control)", !denied);
-    await repo.update("leaveBalances", `${supUid}_vacation`, { earned: 25 });
+    try { await repo.update("leaveBalances", `${supUid}_${LEAVE_TYPE_CODE}`, { bonus: 5 }); } catch { denied = true; }
+    t("admin CAN adjust the bonus (control)", !denied);
+    let earnedLocked = false;
+    try { await repo.update("leaveBalances", `${supUid}_${LEAVE_TYPE_CODE}`, { earned: 999 }); } catch { earnedLocked = true; }
+    t("stored earned stays locked (derived)", earnedLocked);
     await auth.signOut();
     await auth.signIn(supEmail, "Sup12345");
     denied = false;
-    try { await repo.update("leaveBalances", `${supUid}_vacation`, { earned: 999 }); } catch { denied = true; }
+    try { await repo.update("leaveBalances", `${supUid}_${LEAVE_TYPE_CODE}`, { bonus: 99 }); } catch { denied = true; }
     t("non-HR balance write denied", denied);
 
     // 5. Two-stage approval: supervisor stage first, then HR final.
@@ -202,7 +205,7 @@ const out = await run(async () => {
     try { await repo.remove("users", admin.uid); } catch { delAdmin = true; }
     t("supervisor cannot delete the sys_admin profile (rules)", delAdmin);
     let recreateBal = false;
-    try { await repo.create("leaveBalances", { uid: supUid, leaveTypeCode: "calamity", earned: 99, used: 0, pending: 0 }, `${supUid}_calamity`); } catch { recreateBal = true; }
+    try { await repo.create("leaveBalances", { uid: supUid, leaveTypeCode: LEAVE_TYPE_CODE, used: 0, pending: 0, bonus: 5 }, `${supUid}_fake`); } catch { recreateBal = true; }
     t("supervisor cannot create leave credits (rules)", recreateBal);
     let supSkip = false;
     try { await approvals.review(appId, "APPROVED", revActs, "skip"); } catch { supSkip = true; }
@@ -234,35 +237,35 @@ const out = await run(async () => {
     const recd = await repo.get("leaveApplications", appId);
     t("HR recommendation saved, status unchanged", recd.recommendation && recd.recommendation.decision === "approval" && recd.status === "FOR_FINAL_APPROVAL");
     await approvals.review(appId, "APPROVED", adminActs, "Enjoy!");
-    const bal2 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "vacation"]] }))[0];
-    t("approve moves pending->used", bal2.used === 2 && bal2.pending === 0, JSON.stringify({ p: bal2.pending, u: bal2.used }));
+    const bal2 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
+    t("approve moves pending->used", bal2.used === 1 && bal2.pending === 0, JSON.stringify({ p: bal2.pending, u: bal2.used }));
 
     // 6. Second app: reject releases hold; third: cancel releases hold.
     await auth.signOut();
     await auth.signIn(supEmail, "Sup12345");
     const r2 = await leaves.submitLeave({
       uid: supUid, employeeName: "Sam Supervisor", department: "Engineering", position: "Team Lead",
-      leaveTypeCode: "sick", startDate: "2026-11-09", endDate: "2026-11-10",
-      reason: "Flu, need two days rest", emergencyName: "Ana", emergencyRelationship: "Spouse",
-      emergencyPhone: "+639170000000", details: { care_type: "outpatient", illness: "flu" },
+      leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-11-09", endDate: "2026-11-09",
+      reason: "Flu, need one day rest", emergencyName: "Ana", emergencyRelationship: "Spouse",
+      emergencyPhone: "+639170000000", details: {},
     }, [{ fileName: "x.pdf", path: meta.path, size: 1, mimeType: "application/pdf" }]);
     await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
     await approvals.review(r2.id, "REJECTED", adminActs, "Need med cert");
-    const bal3 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "sick"]] }))[0];
-    t("reject releases hold", bal3.pending === 0 && bal3.used === 0);
+    const bal3 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
+    t("reject releases hold", bal3.pending === 0 && bal3.used === 1);
     await auth.signOut();
     await auth.signIn(supEmail, "Sup12345");
     const r3 = await leaves.submitLeave({
       uid: supUid, employeeName: "Sam Supervisor", department: "Engineering", position: "Team Lead",
-      leaveTypeCode: "spl", startDate: "2026-11-16", endDate: "2026-11-16",
+      leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-11-16", endDate: "2026-11-16",
       reason: "Personal errand day off", emergencyName: "Ana", emergencyRelationship: "Spouse",
-      emergencyPhone: "+639170000000", details: { location: "within" },
+      emergencyPhone: "+639170000000", details: {},
     }, []);
-    const splHeld = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "spl"]] }))[0];
-    t("spl holds its balance (capped types still use credits)", splHeld.pending === 1, String(splHeld.pending));
+    const splHeld = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
+    t("single balance holds the request", splHeld.pending === 1, String(splHeld.pending));
     await leaves.cancelLeave(r3.id, { uid: supUid });
-    const bal4 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", "spl"]] }))[0];
+    const bal4 = (await repo.list("leaveBalances", { where: [["uid", "==", supUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
     t("cancel releases hold", bal4.pending === 0);
 
     // 7. Password reset email (emulator logs it) + deletion four-eyes.
@@ -286,10 +289,12 @@ const out = await run(async () => {
     // 8. Audit trail (as admin — audit is HR-admin-only) + persistence.
     await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
-    // Admin files a VAWC app so privacy probes have a target.
+    // Admin files a private app so privacy probes have a target. The fixed
+    // emulator admin keeps unused holds across reruns, so top up first.
+    await balances.adjust(admin.uid, LEAVE_TYPE_CODE, 10, "E2E privacy fixture headroom", admin, "adjust");
     const privApp = await leaves.submitLeave({
       uid: admin.uid, employeeName: "System Administrator", department: "HR", position: "A",
-      leaveTypeCode: "vawc", startDate: "2026-12-01", endDate: "2026-12-02",
+      leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-12-01", endDate: "2026-12-01",
       reason: "Private admin leave case", emergencyName: "A", emergencyPhone: "+63917", details: {},
     }, []);
     // A plain employee must not read others' apps, touch earned credits, or list users.
@@ -312,8 +317,8 @@ const out = await run(async () => {
     let p1 = false, p2 = false, p3 = false;
     try { await repo.get("leaveApplications", privApp.id); } catch { p1 = true; }
     t("employee cannot read another's application", p1);
-    try { await repo.update("leaveBalances", `${admin.uid}_vacation`, { earned: 999 }); } catch { p2 = true; }
-    t("employee cannot touch earned credits", p2);
+    try { await repo.update("leaveBalances", `${admin.uid}_${LEAVE_TYPE_CODE}`, { bonus: 999 }); } catch { p2 = true; }
+    t("employee cannot add their own credits", p2);
     try { await repo.list("users", { limit: 5 }); } catch { p3 = true; }
     t("employee cannot list users", p3);
     let p4 = false;
@@ -325,7 +330,7 @@ const out = await run(async () => {
     t("employee cannot create leave type (rules)", empTypeDenied);
     let skipSup = false, fakeNotice = false, fakeAudit = false;
     try {
-      await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "vacation", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 0, status: "PENDING" });
+      await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 0, status: "PENDING" });
     } catch { skipSup = true; }
     t("employee cannot file straight to HR (rules)", skipSup);
     let phoneHijack = false, phoneList = false;
@@ -333,15 +338,6 @@ const out = await run(async () => {
     t("employee cannot link a mobile number (rules)", phoneHijack);
     try { await repo.list("phoneLogins", { limit: 5 }); } catch { phoneList = true; }
     t("nobody can list mobile numbers (rules)", phoneList);
-    let maleMat = false, maleMatClient = false;
-    try {
-      await repo.create("leaveApplications", { uid: empUid, leaveTypeCode: "maternity", startDate: "2026-12-14", endDate: "2026-12-18", workingDays: 5, status: "FOR_SUPERVISOR_REVIEW" });
-    } catch { maleMat = true; }
-    t("male employee cannot file maternity leave (rules)", maleMat);
-    try {
-      await leaves.submitLeave({ uid: empUid, employeeName: "Emp Loyee", leaveTypeCode: "maternity", startDate: "2026-12-14", endDate: "2026-12-18", reason: "test only", details: {} }, []);
-    } catch (e) { maleMatClient = /not available/.test(e.message); }
-    t("male employee cannot file maternity leave (app)", maleMatClient);
     try { await repo.create("notifications", { uid: admin.uid, title: "Leave approved", body: "", type: "leave", read: false }); } catch { fakeNotice = true; }
     t("employee cannot notify other users (rules)", fakeNotice);
     try { await repo.create("auditLogs", { actorUid: admin.uid, action: "fake", entity: "user", entityId: "x" }); } catch { fakeAudit = true; }
@@ -350,13 +346,12 @@ const out = await run(async () => {
     // is owned by the employee; rules previously demanded reviewer on create).
     const empApp = await leaves.submitLeave({
       uid: empUid, employeeName: "Emp Loyee", department: "Ops", position: "Staff",
-      leaveTypeCode: "vacation", startDate: "2026-12-10", endDate: "2026-12-10",
+      leaveTypeCode: LEAVE_TYPE_CODE, startDate: "2026-12-10", endDate: "2026-12-10",
       reason: "Personal errand day off", emergencyName: "Ana", emergencyRelationship: "Sibling",
-      emergencyPhone: "+639170000000", details: { location: "within" },
+      emergencyPhone: "+639170000000", details: {},
     }, []);
     t("employee submit works (ledger hold owned by employee)", (await repo.get("leaveApplications", empApp.id)).status === "FOR_SUPERVISOR_REVIEW");
-    // Balance-holding types are vacation, sick and spl (rules.js usesBalance).
-    const empBal = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", "vacation"]] }))[0];
+    const empBal = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
     t("employee hold recorded in own balance", empBal.pending === 1);
     await auth.signOut();
     await auth.signIn("admin@example.com", "Admin123!");
@@ -367,7 +362,7 @@ const out = await run(async () => {
       t("audit has " + a, acts.has(a));
     }
   } catch (e) {
-    R.push(["FAIL", "EXCEPTION — " + (e.message || e)]);
+    R.push(["FAIL", `EXCEPTION after "${(R[R.length - 1] || [])[1] || "start"}" — ${e.message || e}`]);
   }
   return R;
 });

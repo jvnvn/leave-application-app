@@ -21,20 +21,19 @@ service cloud.firestore {
     function isHr(role) { return role == 'hr_staff' || role == 'hr_admin' || role == 'sys_admin'; }
     function isReviewer(role) { return isHr(role) || role == 'supervisor'; }
     function isAdmin() { return myRole() == 'hr_admin' || myRole() == 'sys_admin'; }
-    // HR may adjust earned; reviewers may move pending/used for approvals;
-    // owners may move their own pending hold (never used or earned).
-    // Pending must remain mutable by the owner because submit holds and cancel
-    // releases are client-side transactions in this Spark app.
+    // HR adjusts the bonus; reviewers move pending/used for approvals; owners
+    // may move their own pending hold. `earned` is derived for the single
+    // balance, so a stored legacy value must never change.
     function editBalance(role, mine) {
       return request.resource.data.uid == resource.data.uid
         && request.resource.data.leaveTypeCode == resource.data.leaveTypeCode
-        && request.resource.data.earned >= 0
         && request.resource.data.used >= 0
         && request.resource.data.pending >= 0
+        && resource.data.get('earned', null) == request.resource.data.get('earned', null)
         && (isHr(role)
-          || (isReviewer(role) && request.resource.data.earned == resource.data.earned)
+          || (isReviewer(role) && request.resource.data.get('bonus', 0) == resource.data.get('bonus', 0))
           || (mine
-            && request.resource.data.earned == resource.data.earned
+            && request.resource.data.get('bonus', 0) == resource.data.get('bonus', 0)
             && request.resource.data.used == resource.data.used));
     }
     // Only sys_admin changes roles or touches a sys_admin profile.
@@ -164,13 +163,13 @@ service cloud.firestore {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/leaveBalances/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());
       // Reviewers may delete rows (account deletion) but only HR creates them,
-      // so delete-then-recreate cannot rewrite earned credits.
+      // so delete-then-recreate cannot rewrite a legacy earned value.
       allow create: if signedIn() && (isHr(myRole())
-        || (request.resource.data.uid == myUid() && request.resource.data.used == 0 && request.resource.data.pending == 0
-          && (request.resource.data.earned == 0
-            || (request.resource.data.leaveTypeCode == 'vacation' && request.resource.data.earned == 25)
-            || (request.resource.data.leaveTypeCode == 'sick' && request.resource.data.earned == 15)
-            || (request.resource.data.leaveTypeCode == 'spl' && request.resource.data.earned == 5))));
+        || (request.resource.data.uid == myUid()
+          && request.resource.data.leaveTypeCode == 'leave_balance'
+          && request.resource.data.used == 0
+          && request.resource.data.get('bonus', 0) == 0
+          && request.resource.data.pending >= 0));
       allow update: if signedIn() && editBalance(myRole(), resource.data.uid == myUid());
       allow delete: if signedIn() && (isHr(myRole()) || isReviewer(myRole()));
     }

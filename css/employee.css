@@ -30,15 +30,21 @@
 .emp-sec { padding: 20px 16px 0; }
 .emp-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 
-/* 2x2 balance cards */
-.bal-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.bal-card { padding: 16px; position: relative; overflow: hidden; }
-.bal-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.bal-name { font-size: var(--fs-xs); font-weight: 700; color: var(--ink-2); }
-.bal-quota { font-size: 10px; font-weight: 800; background: var(--slate-pill); color: var(--muted); border-radius: var(--radius-pill); padding: 2px 8px; white-space: nowrap; }
-.bal-num { font-size: var(--fs-2xl); font-weight: 800; margin: 4px 0 8px; }
-.bal-bar { height: 8px; border-radius: 99px; background: var(--slate-pill); overflow: hidden; }
+/* Single leave balance panel */
+.bal-hero { padding: 18px; }
+.bal-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bal-hero-name { font-size: var(--fs-xs); font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.bal-rate { font-size: 11px; font-weight: 800; background: var(--indigo-tint); color: var(--indigo); border-radius: var(--radius-pill); padding: 3px 9px; white-space: nowrap; }
+.bal-hero-num { font-size: 44px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; margin: 12px 0 4px; }
+.bal-hero-num small { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); letter-spacing: 0; }
+.bal-hero-sub { color: var(--muted); font-size: var(--fs-sm); margin-bottom: 10px; }
+.bal-hero .bal-bar { height: 8px; border-radius: 99px; background: var(--slate-pill); overflow: hidden; }
 .bal-fill { height: 100%; border-radius: 99px; background: var(--bar-color, var(--indigo)); width: var(--bar-w, 0%); }
+.bal-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.bal-split div { background: var(--slate-pill); border-radius: 14px; padding: 8px 10px; }
+.bal-split span { display: block; font-size: 10px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.bal-split b { font-size: var(--fs-base); }
+.bal-hero-foot { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
 
 /* Segmented tabs */
 .seg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 4px; gap: 4px; }

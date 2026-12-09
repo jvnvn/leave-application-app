@@ -11,7 +11,8 @@ import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { seedBundle } from "../js/data/seed.js";
-import { calcWorkingDays, isNonWorkingHoliday } from "../js/core/rules.js";
+import { calcWorkingDays, isNonWorkingHoliday, accruedPoints } from "../js/core/rules.js";
+import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME } from "../js/core/constants.js";
 
 const live = process.argv.includes("--live");
 if (!live && !process.env.FIRESTORE_EMULATOR_HOST) {
@@ -100,35 +101,29 @@ const REASONS = {
   vacation: ["Family vacation in Baguio", "Attend my sister's wedding", "Personal errands in Manila", "Rest and recreation with family"],
   sick: ["Fever and flu, advised rest", "Dental surgery recovery", "Check-up and laboratory tests", "Migraine, doctor advised rest"],
   spl: ["Child's school graduation", "Enrollment of my children", "Personal milestone", "Funeral of a relative"],
-  maternity: ["Expected delivery of my baby"],
-  paternity: ["Birth of my child, to support my wife"],
   calamity: ["House damaged by Typhoon, repairs needed"],
+  [LEAVE_TYPE_CODE]: ["Family matter to attend to", "Personal errand", "Medical appointment", "Rest and recovery"],
 };
 
 let apps = 0;
 for (const u of users) {
+  // Historical applications from the retired types. Approved ones drew from
+  // the old per-type credits, kept only so this history still displays.
   const earned = { vacation: 25, sick: 15, spl: 5 };
   const used = { vacation: 0, sick: 0, spl: 0 };
   const pending = { vacation: 0, sick: 0, spl: 0 };
   const n = 2 + Math.floor(rnd() * 2);
   for (let k = 0; k < n; k++) {
-    let code = pick(["vacation", "vacation", "sick", "sick", "spl", "calamity"]);
-    const start0 = nextWorkday(addDays(TODAY, -330 + Math.floor(rnd() * 380)));
-    if (code === "sick" && start0 > TODAY) code = "vacation"; // nobody files sick leave ahead
-    if (k === 0 && u.sex === "female" && rnd() < 0.15) code = "maternity";
-    if (k === 0 && u.sex === "male" && rnd() < 0.2) code = "paternity";
-    const len = code === "maternity" ? 60 : code === "paternity" ? 7 : code === "spl" ? 1 + Math.floor(rnd() * 2) : 1 + Math.floor(rnd() * 3);
-    const start = start0;
+    const code = pick(["vacation", "vacation", "sick", "sick", "spl", "calamity"]);
+    const start = nextWorkday(addDays(TODAY, -330 + Math.floor(rnd() * 320)));
+    const len = code === "spl" ? 1 + Math.floor(rnd() * 2) : 1 + Math.floor(rnd() * 3);
     let end = start;
     for (let d = 1; d < len; d++) end = nextWorkday(addDays(end, 1));
     const days = calcWorkingDays(start, end, holidays);
-    const future = start > TODAY;
-    const status = future ? pick(["FOR_SUPERVISOR_REVIEW", "FOR_FINAL_APPROVAL", "APPROVED"])
-      : pick(["APPROVED", "APPROVED", "APPROVED", "APPROVED", "REJECTED", "CANCELLED"]);
+    const status = pick(["APPROVED", "APPROVED", "APPROVED", "APPROVED", "REJECTED", "CANCELLED"]);
     const bal = code in earned;
     if (bal && earned[code] - used[code] - pending[code] < days) continue;
     if (bal && status === "APPROVED") used[code] += days;
-    if (bal && status.startsWith("FOR_")) pending[code] += days;
     const wanted = addDays(start, code === "sick" ? 2 : -7 - Math.floor(rnd() * 10));
     const filed = wanted > TODAY ? TODAY : wanted;
     const details = code === "sick" ? { care_type: pick(["outpatient", "hospital"]), illness: "As stated" }
@@ -140,10 +135,9 @@ for (const u of users) {
       reason: pick(REASONS[code]), emergencyName: "Juana Dela Paz", emergencyRelationship: "Spouse", emergencyPhone: "09181234567",
       details, status, submittedAt: new Date(`${filed}T08:30:00.000Z`), updatedAt: new Date(`${filed}T09:00:00.000Z`),
     };
-    if (status === "APPROVED" || status === "FOR_FINAL_APPROVAL") a.recommendation = { decision: "approval", reason: "", byUid: users[0].uid, byName: users[0].name, at: `${filed}T10:00:00.000Z` };
+    if (status === "APPROVED") a.recommendation = { decision: "approval", reason: "", byUid: users[0].uid, byName: users[0].name, at: `${filed}T10:00:00.000Z` };
     await db.doc(`leaveApplications/${id}`).set(a);
     const steps = [["SUBMISSION", u.uid, u.name, "SUBMITTED", "Application submitted"]];
-    if (["FOR_FINAL_APPROVAL", "APPROVED"].includes(status)) steps.push(["SUPERVISOR", users[2].uid, users[2].name, "FOR_FINAL_APPROVAL", "Recommended"]);
     if (status === "APPROVED") steps.push(["FINAL", users[0].uid, users[0].name, "APPROVED", "Approved"]);
     if (status === "REJECTED") steps.push(["SUPERVISOR", users[2].uid, users[2].name, "REJECTED", "Office needs full staff on these dates"]);
     if (status === "CANCELLED") steps.push(["CANCELLATION", u.uid, u.name, "CANCELLED", "Cancelled"]);
@@ -154,20 +148,33 @@ for (const u of users) {
     await db.doc(`auditLogs/${id}-sub`).set({ actorUid: u.uid, action: "application_submitted", entity: "leave_application", entityId: id, createdAt: new Date(`${filed}T08:30:00.000Z`) });
     apps++;
   }
-  // A few people earned credits for weekend work.
+  // The current single balance: 1.5 points this month, minus one application.
+  const lbStatus = pick(["FOR_SUPERVISOR_REVIEW", "APPROVED"]);
+  const lbStart = nextWorkday(addDays(TODAY, 3 + Math.floor(rnd() * 20)));
+  const lbId = `demo-${u.employeeNo}-balance`;
+  await db.doc(`leaveApplications/${lbId}`).set({
+    uid: u.uid, employeeName: u.name, department: u.department, position: u.position,
+    leaveTypeCode: LEAVE_TYPE_CODE, leaveTypeName: LEAVE_TYPE_NAME, startDate: lbStart, endDate: lbStart, workingDays: 1,
+    reason: pick(REASONS[LEAVE_TYPE_CODE]), emergencyName: "Juana Dela Paz", emergencyRelationship: "Spouse", emergencyPhone: "09181234567",
+    details: {}, status: lbStatus, submittedAt: new Date(), updatedAt: new Date(),
+  });
+  await db.doc(`leaveApplications/${lbId}/approvals/s0`).set({ applicationId: lbId, step: "SUBMISSION", approverUid: u.uid, approverName: u.name, action: "SUBMITTED", comment: "Application submitted", timestamp: new Date() });
+  const lbBal = { uid: u.uid, leaveTypeCode: LEAVE_TYPE_CODE, used: lbStatus === "APPROVED" ? 1 : 0, pending: lbStatus === "FOR_SUPERVISOR_REVIEW" ? 1 : 0, bonus: 0 };
+  await db.doc(`leaveBalanceTransactions/${lbId}-hold`).set({ uid: u.uid, leaveTypeCode: LEAVE_TYPE_CODE, type: lbStatus === "APPROVED" ? "debit" : "hold", days: 1, applicationId: lbId, actorUid: u.uid, createdAt: new Date() });
+  // A few people earned extra credits for weekend work.
   if (rnd() < 0.3) {
     const date = addDays(TODAY, -60 - Math.floor(rnd() * 100));
-    earned.vacation += 1;
-    await db.doc(`leaveBalanceTransactions/extra-${u.employeeNo}`).set({ uid: u.uid, leaveTypeCode: "vacation", type: "extra_work", days: 1, reason: `Extra work on ${date}: weekend relief operations`, actorUid: users[0].uid, createdAt: new Date(`${date}T17:00:00.000Z`) });
+    lbBal.bonus += 1;
+    await db.doc(`leaveBalanceTransactions/extra-${u.employeeNo}`).set({ uid: u.uid, leaveTypeCode: LEAVE_TYPE_CODE, type: "extra_work", days: 1, reason: `Extra work on ${date}: weekend relief operations`, actorUid: users[0].uid, createdAt: new Date(`${date}T17:00:00.000Z`) });
   }
+  await db.doc(`leaveBalances/${u.uid}_${LEAVE_TYPE_CODE}`).set(lbBal);
   for (const code of Object.keys(earned)) {
     await db.doc(`leaveBalances/${u.uid}_${code}`).set({ uid: u.uid, leaveTypeCode: code, earned: earned[code], used: used[code], pending: pending[code] });
   }
+  apps++;
+  const accrual = accruedPoints({ dateHired: u.dateHired, asOf: TODAY });
+  if (accrual.earned < 1) console.warn(`Check accrual for ${u.email}`);
 }
-// One employee with no sick credits left, to show the "no available credits" pop-up.
-const empty = users[6];
-const sick = (await db.doc(`leaveBalances/${empty.uid}_sick`).get()).data();
-await db.doc(`leaveBalances/${empty.uid}_sick`).set({ ...sick, earned: sick.used + sick.pending });
 
 console.log(`Seeded ${users.length} accounts and ${apps} applications. Password for every account: ${PASSWORD}`);
 console.log(users.map((u) => `  ${u.role.padEnd(10)} ${u.email}`).join("\n"));

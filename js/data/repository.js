@@ -61,7 +61,7 @@
  *   pendingProfiles/{token}      (firestore mode) profile waiting for invite redemption; users/{uid} is written from it, uid === Auth uid
  *   phoneLogins/{09XXXXXXXXX}    email,updatedAt — sign-in by mobile number; get by exact number only
  *   fileBlobs/{id}               (firestore mode, Spark) path,data(base64),size,mimeType,uid,createdAt — ≤700 KB raw
- *   settings/app                 orgName,office,salaryVisible,charLimit,cancellationPolicy,workflowVacation,workflowDefault,uploadMaxMb,notifEnabled,signatories{}
+ *   settings/app                 orgName,office,salaryVisible,charLimit,cancellationPolicy,workflowDefault,uploadMaxMb,notifEnabled,signatories{}
  *
  * Query patterns the UI uses (keep indexed fields only; the rest is
  * client-side on small result sets):
