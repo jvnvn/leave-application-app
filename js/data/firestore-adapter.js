@@ -427,6 +427,12 @@ export const firestoreAdapter = {
       if (bal.earned !== undefined) nextBal.earned = bal.earned || 0;
       tx.set(fsMod.doc(db, "leaveBalances", bId), nextBal);
       tx.set(fsMod.doc(fsMod.collection(db, "leaveBalanceTransactions")), { uid, leaveTypeCode, type, days: delta, reason, actorUid: actor.uid, createdAt: new Date() });
+      if (delta > 0) {
+        tx.set(fsMod.doc(fsMod.collection(db, "notifications")), {
+          uid, title: "Points received", type: "points", read: false, createdAt: new Date(),
+          body: `+${delta} point${delta === 1 ? "" : "s"} added to your Leave Balance${reason ? ` (${reason.trim()})` : ""}`,
+        });
+      }
       return { ok: true };
     });
   },

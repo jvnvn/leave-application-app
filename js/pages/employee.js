@@ -491,8 +491,9 @@ async function renderCalendar() {
 // ---------- NOTIFICATIONS ----------
 async function renderNotifications() {
   app.innerHTML = `<div class="emp-sec"><div class="emp-sec-head"><p class="sec-label" style="margin:0">Notifications</p>
-    <button class="btn btn-ghost btn-sm" id="mark-all">Mark all read</button></div>
+    <span style="display:flex;gap:8px;flex-wrap:wrap">${notifOnBtn()}<button class="btn btn-ghost btn-sm" id="mark-all">Mark all read</button></span></div>
     <div id="not-list">${skeletonList(3)}</div></div>`;
+  qsa("[data-notif-on]").forEach((b) => (b.onclick = askPhoneNotify));
   qs("#mark-all").onclick = async () => { await markAllRead(user.uid); notifCache = await myNotifications(user.uid); renderNotifications(); renderNav(0); };
   cleanupSubs();
   unsubs.push(subscribeMyNotifications(user.uid, (rows) => {
@@ -533,8 +534,30 @@ async function renderProfile() {
   qs("#signout").onclick = async () => { await signOut(); location.replace("login.html"); };
 }
 
-// Live notification badge + a one-time popup for each approved leave, even
-// when the approval landed while the app was closed.
+// Phone notifications (the system pop-up, like a chat app). The service
+// worker shows them, which Android needs. They show while the app is open or
+// running in the background; with the app fully closed they show on next open.
+const canPhoneNotify = () => "Notification" in window && "serviceWorker" in navigator;
+async function phoneNotify(n) {
+  if (!canPhoneNotify() || Notification.permission !== "granted") return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification(n.title, { body: n.body || "", icon: "icons/icon-192.png", tag: n.id, renotify: false, data: { url: "employee.html" } });
+  } catch (e) { console.warn("phone notification failed", e); }
+}
+async function askPhoneNotify() {
+  if (!canPhoneNotify()) { toast("This phone or browser does not support notifications", "error"); return; }
+  const r = await Notification.requestPermission();
+  toast(r === "granted" ? "Phone notifications are on" : "Notifications are blocked. Turn them on in the phone settings for Aurora Leave.", r === "granted" ? "success" : "error");
+  qsa("[data-notif-on]").forEach((b) => { b.hidden = Notification.permission !== "default"; });
+}
+const notifOnBtn = () => canPhoneNotify() && Notification.permission === "default"
+  ? `<button class="btn btn-ghost btn-sm" data-notif-on>🔔 Turn on phone notifications</button>` : "";
+
+// Live badge + a one-time pop-up (in the app and on the phone) for approved
+// and rejected leave and for points received, even when it happened while
+// the app was closed.
+const POP_KINDS = { "Leave approved": "✅", "Leave rejected": "❌", "Points received": "🎁" };
 const POPPED_KEY = `lms.poppedNotifs.${user.uid}`;
 const poppedIds = () => { try { return new Set(JSON.parse(localStorage.getItem(POPPED_KEY) || "[]")); } catch { return new Set(); } };
 try {
@@ -543,17 +566,19 @@ try {
   subscribeMyNotifications(user.uid, (rows) => {
     notifCache = rows;
     const fresh = rows.filter((n) => !n.read && !popped.has(n.id));
-    const approved = fresh.find((n) => n.title === "Leave approved");
-    if (approved) {
-      popped.add(approved.id);
+    const pops = fresh.filter((n) => POP_KINDS[n.title]);
+    if (pops.length) {
+      pops.forEach((n) => { popped.add(n.id); phoneNotify(n); });
       try { localStorage.setItem(POPPED_KEY, JSON.stringify([...popped].slice(-100))); } catch { /* ignore */ }
-      openModal(`<h3>✅ Leave approved</h3>
-        <p class="ow" style="font-size:15px">${esc(approved.body || "Your leave request has been approved.")}</p>
-        <p style="font-size:12px;color:var(--muted)">${esc(displayDateTime(approved.createdAt))}</p>
-        <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn btn-primary" id="notif-ok">OK</button></div>`);
+      const n = pops[0];
+      openModal(`<h3>${POP_KINDS[n.title]} ${esc(n.title)}</h3>
+        <p class="ow" style="font-size:15px">${esc(n.body || "")}</p>
+        <p style="font-size:12px;color:var(--muted)">${esc(displayDateTime(n.createdAt))}${pops.length > 1 ? ` · ${pops.length - 1} more in Notifications` : ""}</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px">${notifOnBtn()}<button class="btn btn-primary" id="notif-ok">OK</button></div>`);
       qs("#notif-ok").onclick = () => closeOverlays();
+      qsa("[data-notif-on]").forEach((b) => (b.onclick = askPhoneNotify));
     }
-    if (seen) fresh.filter((n) => n.id !== (approved && approved.id)).forEach((n) => toast(`🔔 ${n.title}${n.body ? " — " + n.body : ""}`, "info"));
+    if (seen) fresh.filter((n) => !POP_KINDS[n.title]).forEach((n) => toast(`🔔 ${n.title}${n.body ? " — " + n.body : ""}`, "info"));
     seen = new Set(rows.map((n) => n.id));
     renderNav(rows.filter((n) => !n.read).length);
   });

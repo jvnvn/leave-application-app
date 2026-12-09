@@ -362,6 +362,8 @@ const out = await run(async () => {
     await balances.adjust(empUid, LEAVE_TYPE_CODE, 1.5, "E2E supervisor credit", sup2Acts, "adjust");
     const empBal2 = (await repo.list("leaveBalances", { where: [["uid", "==", empUid], ["leaveTypeCode", "==", LEAVE_TYPE_CODE]] }))[0];
     t("supervisor can give an employee points", (empBal2.bonus || 0) === (empBal.bonus || 0) + 1.5, JSON.stringify(empBal2));
+    const ptsNote = (await repo.list("notifications", { where: [["uid", "==", empUid]], limit: 100 })).find((n) => n.title === "Points received" && n.type === "points");
+    t("employee is notified of points received", !!ptsNote && /\+1\.5 points/.test(ptsNote.body), ptsNote && ptsNote.body);
     let selfCredit = false;
     try { await balances.adjust(sup2.uid, LEAVE_TYPE_CODE, 5, "self", sup2Acts, "adjust"); } catch { selfCredit = true; }
     t("supervisor cannot give themselves points (rules)", selfCredit);

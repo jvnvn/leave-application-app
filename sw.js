@@ -14,6 +14,18 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// Tapping a phone notification opens (or brings back) the employee app.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || "employee.html", self.registration.scope).href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const open = wins.find((w) => w.url.includes("employee.html")) || wins[0];
+    if (open) return open.focus();
+    return self.clients.openWindow(url);
+  })());
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
