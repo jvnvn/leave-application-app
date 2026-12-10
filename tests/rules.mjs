@@ -107,6 +107,12 @@ t("installed app version: ?apk= wins, old app counts as 0, browser is null", () 
   assert.equal(rules.installedApkCode("", "https://google.com/", null), null);
   assert.equal(rules.installedApkCode("?apk=abc", "", null), null);
 });
+t("added leave types: code from name, who-can-choose check", () => {
+  assert.equal(rules.customKindCode(" Wellness  Leave! "), "custom_wellness_leave");
+  assert.equal(rules.customKindCode("!!!"), "");
+  assert.ok(rules.kindAllowed({ who: "female" }, "female") && !rules.kindAllowed({ who: "female" }, "male") && rules.kindAllowed({ who: "female" }, ""));
+  assert.ok(rules.kindAllowed({ who: "male" }, "male") && !rules.kindAllowed({ who: "male" }, "female") && rules.kindAllowed(null, "male"));
+});
 t("past leave can be logged, up to one year back", () => {
   assert.deepEqual(validateApplication({ ...base, startDate: "2026-11-24", endDate: "2026-11-25" }), []);
   assert.ok(validateApplication({ ...base, startDate: "2025-11-27", endDate: "2025-11-27" }).includes("Dates must be within one year from today"));

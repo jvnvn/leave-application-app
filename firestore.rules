@@ -295,6 +295,20 @@ service cloud.firestore {
       allow delete: if signedIn() && (uid == myUid() || isHr(myRole()));
     }
 
+    // Leave types supervisors and HR add on top of the built-in list. Labels
+    // only (all draw from the one Leave Balance); never edited, only removed.
+    match /leaveKinds/{code} {
+      allow get, list: if signedIn();
+      allow create: if signedIn() && isReviewer(myRole())
+        && code.matches('custom_[a-z0-9_]{1,40}')
+        && request.resource.data.keys().hasOnly(['name', 'who', 'active', 'createdBy', 'createdByName', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60
+        && request.resource.data.who in ['all', 'female', 'male']
+        && request.resource.data.createdBy == myUid();
+      allow update: if false;
+      allow delete: if signedIn() && isReviewer(myRole());
+    }
+
     match /fileBlobs/{id} {
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/fileBlobs/$(id)) || owner() || isReviewer(myRole()));
       allow list: if signedIn() && (isReviewer(myRole()) || resource.data.uid == myUid());

@@ -368,6 +368,17 @@ const out = await run(async () => {
     let selfCredit = false;
     try { await balances.adjust(sup2.uid, LEAVE_TYPE_CODE, 5, "self", sup2Acts, "adjust"); } catch { selfCredit = true; }
     t("supervisor cannot give themselves points (rules)", selfCredit);
+    const kinds = await import("/js/services/leaveKinds.js");
+    const kName = `Wellness Leave ${RUN}`;
+    const kCode = await kinds.addLeaveKind({ name: kName, who: "female" }, sup2Acts);
+    const kList = await kinds.listLeaveKinds();
+    t("supervisor can add a leave type", kList.some((k) => k.code === kCode && k.name === kName && k.who === "female" && !k.builtIn), kCode);
+    let kDup = "";
+    try { await kinds.addLeaveKind({ name: kName.toUpperCase() }, sup2Acts); } catch (e) { kDup = e.message; }
+    t("duplicate leave type refused", /already exists/.test(kDup), kDup);
+    let kOverwrite = false;
+    try { await repo.create("leaveKinds", { name: "Hacked", who: "all", active: true, createdBy: sup2.uid, createdAt: new Date().toISOString() }, kCode); } catch { kOverwrite = true; }
+    t("added leave type cannot be overwritten (rules)", kOverwrite);
     await auth.signOut();
 
     // Self sign-up: request, wait for HR, approve or reject.
@@ -414,6 +425,11 @@ const out = await run(async () => {
     try { await repo.create("staffPushSubs", { ...subDoc, role: "employee" }, su.uid); } catch { empStaffSub = true; }
     try { await repo.list("staffPushSubs", { limit: 5 }); } catch { empListStaff = false; }
     t("staff phones: employees cannot register as staff but can list for the sender (rules)", empStaffSub && empListStaff, JSON.stringify({ empStaffSub, empListStaff }));
+    const kindsSvc = await import("/js/services/leaveKinds.js");
+    let empAddKind = false;
+    try { await repo.create("leaveKinds", { name: "Employee Leave", who: "all", active: true, createdBy: su.uid, createdAt: new Date().toISOString() }, "custom_employee_leave"); } catch { empAddKind = true; }
+    const empSees = (await kindsSvc.listLeaveKinds()).filter((k) => !k.builtIn);
+    t("employees see added leave types but cannot add one (rules)", empAddKind && empSees.length >= 1, JSON.stringify({ empAddKind, added: empSees.length }));
     const suBal = await repo.get("leaveBalances", `${su.uid}_${LEAVE_TYPE_CODE}`);
     t("approved sign-up has a Leave Balance", !!suBal && suBal.used === 0);
     await auth.signOut();
@@ -432,7 +448,7 @@ const out = await run(async () => {
     await leaveTypes.removeLeaveType(qaEmpType, admin).catch(() => {});
     const logs = await repo.list("auditLogs", { limit: 100 });
     const acts = new Set(logs.map((l) => l.action));
-    for (const a of ["application_submitted", "application_for_final_approval", "application_approved", "application_rejected", "application_cancelled", "user_deleted", "leave_type_created", "leave_type_updated", "leave_type_removed", "account_approved", "account_rejected"]) {
+    for (const a of ["application_submitted", "application_for_final_approval", "application_approved", "application_rejected", "application_cancelled", "user_deleted", "leave_type_created", "leave_type_updated", "leave_type_removed", "account_approved", "account_rejected", "leave_kind_added"]) {
       t("audit has " + a, acts.has(a));
     }
   } catch (e) {

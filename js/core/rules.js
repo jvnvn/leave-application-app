@@ -247,6 +247,20 @@ export function sexAllows(leaveTypeCode, sex) {
   return true;
 }
 
+/** Leave types HR or a supervisor adds: who may pick one ("all", "female",
+ *  "male"; unset sex allows all, like sexAllows). */
+export function kindAllowed(kind, sex) {
+  const who = (kind && kind.who) || "all";
+  if (who === "female") return sex !== "male";
+  if (who === "male") return sex !== "female";
+  return true;
+}
+/** Database id for an added leave type, from its name. */
+export function customKindCode(name) {
+  const slug = String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  return slug ? `custom_${slug}` : "";
+}
+
 /** Field checks: names take no digits, numbers take no letters. */
 export function isPersonName(s) {
   return /^[\p{L}][\p{L} .'-]*$/u.test(String(s || "").trim());

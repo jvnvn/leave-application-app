@@ -4,10 +4,10 @@
 import { requireEmployee } from "../core/router.js";
 import { esc, qs, qsa, debounce, avatarColor, restrictInput } from "../core/dom.js";
 import { initials, daysLabel, displayDateTime } from "../core/format.js";
-import { calcWorkingDays, isCancellable, isNonWorkingHoliday, sexAllows, validateApplication } from "../core/rules.js";
+import { calcWorkingDays, isCancellable, isNonWorkingHoliday, kindAllowed, validateApplication } from "../core/rules.js";
 import { todayISO, monthGrid, monthLabel, addMonths, parseISODate } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, LEAVE_KINDS, ACCRUAL_PER_MONTH, HOLIDAY_KIND_LABELS } from "../core/constants.js";
+import { LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH, HOLIDAY_KIND_LABELS } from "../core/constants.js";
 import { signOut } from "../services/auth.js";
 import { myApplications, applicationDetail, submitLeave, cancelLeave, addDocument } from "../services/leaves.js";
 import { myBalances } from "../services/balances.js";
@@ -15,6 +15,7 @@ import { holidayDates, listHolidays } from "../services/holidays.js";
 import { myNotifications, markRead, markAllRead, subscribeMyNotifications } from "../services/notifications.js";
 import { getSettings } from "../services/settings.js";
 import { savePushSubscription } from "../services/push.js";
+import { listLeaveKinds, BUILT_IN_KINDS } from "../services/leaveKinds.js";
 import { upload, getUrl, storagePath } from "../services/files.js";
 import { leaveBalanceCard, requestCard, skeletonList, emptyState, errorState, openSheet, openModal, closeOverlays, avatarHtml, timelineHtml, statusPill, xIcon } from "../ui/components.js";
 import { initLayoutDebug } from "../ui/layout-debug.js";
@@ -253,7 +254,11 @@ function saveDraft(s) {
   draftStore.saveDraft(user.uid, s);
 }
 
-const kindName = (code) => (LEAVE_KINDS.find(([c]) => c === code) || [])[1] || "";
+// Built-in types right away; types HR added are loaded when the form opens.
+let kindsCache = BUILT_IN_KINDS;
+let kindsLoaded = false;
+const kindOf = (code) => kindsCache.find((k) => k.code === code) || null;
+const kindName = (code) => (kindOf(code) || {}).name || "";
 
 function renderWizard() {
   const state = loadDraft();
@@ -262,6 +267,7 @@ function renderWizard() {
       holidaysCache = await holidayDates();
       settingsCache = await getSettings();
     }
+    if (!kindsLoaded) { kindsCache = await listLeaveKinds().catch(() => BUILT_IN_KINDS); kindsLoaded = true; }
     const bals = await myBalances(user.uid).catch(() => []);
     const bal = bals[0] || {};
     const currentValidation = () => {
@@ -275,7 +281,7 @@ function renderWizard() {
       };
       const errs = validateApplication(draft);
       if (!kindName(state.leaveKind)) errs.unshift("Choose the type of leave");
-      else if (!sexAllows(state.leaveKind, user.sex)) errs.unshift(`${kindName(state.leaveKind)} is not available for your profile`);
+      else if (!kindAllowed(kindOf(state.leaveKind), user.sex)) errs.unshift(`${kindName(state.leaveKind)} is not available for your profile`);
       if (days > 0 && days > (bal.remaining || 0)) errs.push(`Not enough leave balance: ${days} day${days === 1 ? "" : "s"} requested, ${bal.remaining || 0} points left`);
       return { days, lt, errs, valid: errs.length === 0 && days > 0 };
     };
@@ -297,7 +303,7 @@ function renderWizard() {
     <div class="emp-sec"><label class="sec-label" for="kind">2. Type of leave</label><div class="card" style="padding:16px">
       <select class="field" id="kind">
         <option value="" ${state.leaveKind ? "" : "selected"} disabled>Choose the type of leave</option>
-        ${LEAVE_KINDS.filter(([c]) => sexAllows(c, user.sex)).map(([c, n]) => `<option value="${esc(c)}" ${state.leaveKind === c ? "selected" : ""}>${esc(n)}</option>`).join("")}
+        ${kindsCache.filter((k) => kindAllowed(k, user.sex)).map((k) => `<option value="${esc(k.code)}" ${state.leaveKind === k.code ? "selected" : ""}>${esc(k.name)}</option>`).join("")}
       </select>
       <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Every type uses your Leave Balance points.</p>
     </div></div>

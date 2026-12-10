@@ -5,10 +5,11 @@ import { esc, qs, qsa, debounce, restrictInput } from "../core/dom.js";
 import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, LEAVE_KINDS, ACCRUAL_PER_MONTH } from "../core/constants.js";
-import { FEMALE_ONLY, MALE_ONLY, isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
+import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH } from "../core/constants.js";
+import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword, decideAccountRequest } from "../services/auth.js";
 import { savePushSubscription } from "../services/push.js";
+import { listLeaveKinds, addLeaveKind, removeLeaveKind } from "../services/leaveKinds.js";
 import { allApplications, applicationDetail, myApplications, deleteApplications } from "../services/leaves.js";
 import { allBalances, allTransactions, transactions, adjust, balanceFor, withAccrual } from "../services/balances.js";
 import { review, pendingQueue, recommend } from "../services/approvals.js";
@@ -919,14 +920,51 @@ async function vHols() {
   };
 }
 
+const WHO_LABEL = { all: "Everyone", female: "Women only", male: "Men only" };
 async function vTypes() {
-  const who = (c) => (FEMALE_ONLY.includes(c) ? "Women only" : MALE_ONLY.includes(c) ? "Men only" : "Everyone");
+  const seq = navSeq;
+  const mayAdd = can(user, "leave.review"); // supervisors, HR and super admin
   view.innerHTML = `<div class="card panel"><h3 style="margin:0">Leave types</h3>
     <p class="muted" style="font-size:13px;margin:6px 0 0">These are the types employees choose from when they request leave. Every type uses the single ${esc(LEAVE_TYPE_NAME)}, which earns ${ACCRUAL_PER_MONTH} points at the start of each month; one working day costs one point.</p>
-    <div class="table-scroll" style="margin-top:12px"><table class="data stackable"><thead><tr><th>Type of leave</th><th>Code</th><th>Who can choose it</th><th>Points from</th></tr></thead><tbody>
-      ${LEAVE_KINDS.map(([c, name]) => `<tr><td data-th="Type of leave" class="ow"><b>${esc(name)}</b></td><td data-th="Code">${esc(c)}</td>
-        <td data-th="Who can choose it">${who(c)}</td><td data-th="Points from">${esc(LEAVE_TYPE_NAME)}</td></tr>`).join("")}
-    </tbody></table></div></div>`;
+    ${mayAdd ? `<form id="kind-form" class="form-grid" style="margin-top:14px;align-items:end">
+      <div><label class="sec-label" for="kind-name">New leave type</label><input class="field ow" id="kind-name" maxlength="60" placeholder="e.g. Wellness Leave" required></div>
+      <div><label class="sec-label" for="kind-who">Who can choose it</label><select class="field" id="kind-who">
+        <option value="all">Everyone</option><option value="female">Women only</option><option value="male">Men only</option></select></div>
+      <div><button class="btn btn-primary" id="kind-add" type="submit">Add leave type</button></div>
+    </form>` : ""}
+    <div id="kind-out" style="margin-top:12px">${skeletonList(3)}</div></div>`;
+  const draw = async () => {
+    const kinds = await listLeaveKinds();
+    if (seq !== navSeq) return;
+    qs("#kind-out").innerHTML = `<div class="table-scroll"><table class="data stackable"><thead><tr><th>Type of leave</th><th>Code</th><th>Who can choose it</th><th></th></tr></thead><tbody>
+      ${kinds.map((k) => `<tr><td data-th="Type of leave" class="ow"><b>${esc(k.name)}</b></td><td data-th="Code">${esc(k.code)}</td>
+        <td data-th="Who can choose it">${WHO_LABEL[k.who] || "Everyone"}</td>
+        <td>${!k.builtIn && mayAdd ? `<button class="btn btn-ghost btn-sm" data-rmkind="${esc(k.code)}" data-nm="${esc(k.name)}" style="color:var(--danger)">Remove</button>` : ""}</td></tr>`).join("")}
+    </tbody></table></div>`;
+    qsa("[data-rmkind]", view).forEach((b) => (b.onclick = () => {
+      openModal(`<h3>Remove ${esc(b.dataset.nm)}?</h3>
+        <p style="color:var(--muted);font-size:14px">Employees can no longer choose it. Applications that already use it keep their type.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="rmkind-yes" style="background:var(--danger)">Remove</button></div>`);
+      qs("#rmkind-yes").onclick = async () => {
+        try { await removeLeaveKind(b.dataset.rmkind, user); closeOverlays(); toast("Leave type removed", "success"); draw(); }
+        catch (e) { toast(e.message || "Remove failed", "error"); }
+      };
+    }));
+  };
+  const form = qs("#kind-form");
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = qs("#kind-add");
+    btn.disabled = true;
+    try {
+      await addLeaveKind({ name: qs("#kind-name").value, who: qs("#kind-who").value }, user);
+      toast("Leave type added", "success");
+      qs("#kind-name").value = "";
+      await draw();
+    } catch (err) { toast(err.message || "Could not add", "error"); }
+    btn.disabled = false;
+  };
+  await draw();
 }
 
 function fixInviteModal(inv, reload) {
