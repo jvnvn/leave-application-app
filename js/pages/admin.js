@@ -5,8 +5,8 @@ import { esc, qs, qsa, debounce, restrictInput } from "../core/dom.js";
 import { csvEscape, downloadTextFile, daysLabel } from "../core/format.js";
 import { todayISO, monthGrid, monthLabel, addMonths } from "../core/dates.js";
 import { toast, installGlobalHandlers } from "../core/toast.js";
-import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, ACCRUAL_PER_MONTH } from "../core/constants.js";
-import { isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
+import { can, ROLES, HOLIDAY_KIND_LABELS, STATUS_LABEL, LEAVE_TYPE_CODE, LEAVE_TYPE_NAME, LEAVE_KINDS, ACCRUAL_PER_MONTH } from "../core/constants.js";
+import { FEMALE_ONLY, MALE_ONLY, isNonWorkingHoliday, reviewActionsFor, reviewStage, isPersonName, isPhoneNumber, isEmailAddress, isEmployeeNo, yearlyLeaveSummary } from "../core/rules.js";
 import { signOut, adminSetPassword, decideAccountRequest } from "../services/auth.js";
 import { savePushSubscription } from "../services/push.js";
 import { allApplications, applicationDetail, myApplications, deleteApplications } from "../services/leaves.js";
@@ -920,11 +920,12 @@ async function vHols() {
 }
 
 async function vTypes() {
-  view.innerHTML = `<div class="card panel"><h3 style="margin:0">Leave type</h3>
-    <p class="muted" style="font-size:13px;margin:6px 0 0">The old leave types are retired. Every application now uses the single Leave Balance, which earns ${ACCRUAL_PER_MONTH} points at the start of each month.</p>
-    <div class="table-scroll" style="margin-top:12px"><table class="data stackable"><thead><tr><th>Code</th><th>Name</th><th>Earned per month</th><th>Requires doc</th><th>Max days</th></tr></thead><tbody>
-      <tr><td data-th="Code">${esc(LEAVE_TYPE_CODE)}</td><td data-th="Name" class="ow">${esc(LEAVE_TYPE_NAME)}</td>
-      <td data-th="Earned per month">${ACCRUAL_PER_MONTH}</td><td data-th="Requires doc">no</td><td data-th="Max days">0</td></tr>
+  const who = (c) => (FEMALE_ONLY.includes(c) ? "Women only" : MALE_ONLY.includes(c) ? "Men only" : "Everyone");
+  view.innerHTML = `<div class="card panel"><h3 style="margin:0">Leave types</h3>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">These are the types employees choose from when they request leave. Every type uses the single ${esc(LEAVE_TYPE_NAME)}, which earns ${ACCRUAL_PER_MONTH} points at the start of each month; one working day costs one point.</p>
+    <div class="table-scroll" style="margin-top:12px"><table class="data stackable"><thead><tr><th>Type of leave</th><th>Code</th><th>Who can choose it</th><th>Points from</th></tr></thead><tbody>
+      ${LEAVE_KINDS.map(([c, name]) => `<tr><td data-th="Type of leave" class="ow"><b>${esc(name)}</b></td><td data-th="Code">${esc(c)}</td>
+        <td data-th="Who can choose it">${who(c)}</td><td data-th="Points from">${esc(LEAVE_TYPE_NAME)}</td></tr>`).join("")}
     </tbody></table></div></div>`;
 }
 
