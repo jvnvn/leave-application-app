@@ -38,7 +38,7 @@ export const APP_CONFIG = {
   },
   // Newest Android app on downloads/. Bump with every APK build: the app
   // shows an update pop-up when the installed one is older.
-  apk: { latestCode: 8, latestName: "1.0.7" },
+  apk: { latestCode: 9, latestName: "1.0.8" },
   // ?emulator=1|0 connects/disconnects the Firestore/Auth adapters to local
   // emulators. Resolved (and persisted for the tab) below from the URL.
   emulator: {
